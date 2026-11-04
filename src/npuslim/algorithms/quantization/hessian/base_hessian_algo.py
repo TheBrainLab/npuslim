@@ -334,6 +334,11 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
                 continue
 
             if tensor.ndim == 3:
+                # Only fused MoE expert parameters are 3D quantization targets.
+                # GLM5Next's linear-attention conv1d.weight is also 3D but is a
+                # plain convolution (kept FLOAT), so guard on ".experts.".
+                if ".experts." not in rel_name:
+                    continue
                 # 3D fused MoE Parameter (e.g., mlp.experts.gate_up_proj [E, 2I, H])
                 # No .weight suffix; rel_name IS the module path
                 module_rel_name = rel_name
@@ -372,6 +377,14 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         module_name: str,
         module_tensors: Dict[str, torch.Tensor],
     ) -> Dict[str, torch.Tensor]:
+        # Model-specific checkpoint -> runtime key mapping (e.g. GLM5Next's
+        # hc_attn_* / forget-gate / separate conv1d -> HF nested/fused keys).
+        # The original layer.tensors are intentionally left untouched so the
+        # saved artifact keeps the deployment-native naming.
+        preparer = getattr(self._model_obj, "prepare_runtime_tensor_map", None)
+        if callable(preparer):
+            module_tensors = preparer(module_name, module_tensors)
+
         tensor_map: Dict[str, torch.Tensor] = {}
         for rel_name, tensor in module_tensors.items():
             if not torch.is_tensor(tensor):
@@ -699,6 +712,10 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         - Recomputes act(gate)*up for down_proj input
         """
         act_fn = getattr(experts_module, "act_fn", F.silu)
+        # GLM5Next experts expose _apply_gate() which applies swiglu_limit
+        # clamping; prefer it over the plain act_fn fallback so down_proj
+        # calibration statistics match the real forward.
+        apply_gate = getattr(experts_module, "_apply_gate", None)
         num_experts = getattr(experts_module, "num_experts", 0)
         gate_up_proj = getattr(experts_module, "gate_up_proj", None)
         # Cache intermediate activations per expert within a single hook call
@@ -746,8 +763,11 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
                     if needs_down and gate_up_proj is not None:
                         if e not in _intermediate_cache:
                             gu = F.linear(x, gate_up_proj[e])
-                            gate, up = gu.chunk(2, dim=-1)
-                            _intermediate_cache[e] = act_fn(gate) * up
+                            if apply_gate is not None:
+                                _intermediate_cache[e] = apply_gate(gu)
+                            else:
+                                gate, up = gu.chunk(2, dim=-1)
+                                _intermediate_cache[e] = act_fn(gate) * up
                         intermediate = _intermediate_cache[e]
                         h, local_idx = handlers_for_e["down_proj"]
                         if hasattr(h, "add_batch_for_expert"):

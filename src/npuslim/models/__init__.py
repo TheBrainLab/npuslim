@@ -8,3 +8,13 @@ ModelRegistry.register_lazy(
 )
 ModelRegistry.register_lazy("OPT", ".opt", aliases=["OPTModel"])
 ModelRegistry.register_lazy("GLM5", ".glm5", aliases=["Glm5Model", "GlmMoeDsa"])
+ModelRegistry.register_lazy(
+    "GLM5Next",
+    ".glm5_next",
+    aliases=[
+        "Glm5Next",
+        "Glm5NextForConditionalGeneration",
+        "Glm5NextModel",
+        "GLM53Flash",
+    ],
+)
