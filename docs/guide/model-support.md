@@ -167,7 +167,60 @@ resources:
 - MoE 的 gate 模块自动跳过量化
 - MLA 投影层的量化需要特别关注精度影响
 
-### 2.4 Qwen3-VL（多模态）
+### 2.4 GLM-5.3-Flash（GLM5Next，多模态）
+
+**注册名**：`GLM5Next`（别名：`Glm5Next`、`Glm5NextForConditionalGeneration`、`GLM53Flash`）
+
+**架构特点**：
+- 45 个文本层 + 1 个 MTP 层；混合注意力：34 层 KDA/linear attention + 11 层 DSA/MLA
+- Manifold-Constrained Hyper-Connections（mHC，`hc_mult=4`）
+- 288 routed experts + 1 shared expert；前 3 层为 dense MLP
+- 多模态包装：`model.visual` + `model.language_model`
+
+**层结构配置**：
+```python
+model_type = "VLM"
+block_name = "model.language_model.layers"
+pre_transformer_module_names = ["model.visual", "model.language_model.embed_tokens"]
+post_transformer_module_names = ["model.language_model.norm", "lm_head"]
+skip_layer_names = [
+    "lm_head",
+    "model.visual.*",
+    "model.language_model.embed_tokens",
+    "model.language_model.layers.*.mlp.gate",
+]
+```
+
+**自定义加载器候选**：
+```python
+def get_model_loader_candidates(self):
+    return [
+        "Glm5NextForConditionalGeneration",
+        "AutoModelForImageTextToText",
+        "AutoModelForCausalLM",
+    ]
+```
+
+**checkpoint → HF 骨架映射**（适配器内部完成，落盘仍保留 checkpoint 原生命名）：
+- `hc_attn_*` → `attn_hc.*`
+- `hc_ffn_*` → `ffn_hc.*`
+- `self_attn.A_log/dt_bias/f_a_proj/f_b_proj` → `self_attn.forget_gate.*`
+- `q_conv1d/k_conv1d/v_conv1d` → 融合 `self_attn.conv1d.weight`
+- 每专家 2D `gate_proj/up_proj/down_proj` → 3D `experts.gate_up_proj/down_proj`
+
+**推荐 W4A8 粒度**：
+- routed experts：W4A8（SSZ + clip + omni）
+- dense MLP / shared_experts：W8A8
+- DSA/MLA 的 `q_a_proj/q_b_proj/kv_a_proj_with_mqa/o_proj`：W8A8
+- KDA/linear attention、vision、router、`kv_b_proj`、`indexer.wk/weights_proj/wq_b`：FLOAT
+- MTP 层：v1 保持 FLOAT
+
+**注意事项**：
+- 需要 `transformers >= 5.16.1`（5.12.0 不含 `Glm5Next`）
+- 当前 vLLM-Ascend 的 KDA 投影仍是 BF16（官方 W8A8 也排除 KDA）
+- 部署侧使用 vLLM-Ascend v0.30.0；A2 上 W8A8 colocated 部署需要 2 节点 DP2/TP8
+
+### 2.5 Qwen3-VL（多模态）
 
 **注册名**：`Qwen3VL`（别名：`Qwen3VLModel`、`Qwen3VLMoe`、`Qwen3VLMoeModel`）
 
@@ -304,6 +357,7 @@ resources:
 | Qwen3 (MoE) | Y | Y | Y | Y |
 | OPT | Y | Y | Y | Y |
 | GLM-5 (GlmMoeDsa) | Y | - | - | - |
+| GLM-5.3-Flash (Glm5Next) | Y | - | - | - |
 | Qwen3-VL | Y | - | - | - |
 
 **说明**：
