@@ -221,3 +221,6 @@ configs/glm5/gptq/tiny/
 
 # GLM-5.3-Flash tiny probe configs (local paths, not tracked)
 configs/glm5_next/tiny/
+
+outputs_npu_glm53_w4a8/
+outputs_npu_itcalib/

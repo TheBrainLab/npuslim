@@ -463,9 +463,34 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         for batch in calib_data:
             yield batch
 
+    def _ensure_visual_device(self, batch: Dict[str, Any]) -> None:
+        """Move the vision tower to the runtime device for multimodal calibration.
+
+        The streaming loader keeps pre-transformer modules (the visual tower) on
+        CPU while language layers are quantized on NPU; feeding pixel_values
+        then fails inside the vision rotary embedding with a device mismatch.
+        """
+        if "pixel_values" not in batch or self._runtime_model is None:
+            return
+        visual = getattr(self._runtime_model, "visual", None)
+        if visual is None:
+            inner = getattr(self._runtime_model, "model", None)
+            visual = getattr(inner, "visual", None)
+        if visual is None:
+            return
+        try:
+            first = next(visual.parameters())
+        except StopIteration:
+            return
+        if first.is_meta or first.device == self._runtime_device:
+            return
+        visual.to(self._runtime_device)
+        logger.info(f"[{self._TAG}] moved visual tower to {self._runtime_device}")
+
     def _move_batch_to_device(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         if self._runtime_device is None:
             raise RuntimeError(f"[{self._TAG}] runtime device is not initialized")
+        self._ensure_visual_device(batch)
         moved: Dict[str, Any] = {}
         for key, value in batch.items():
             if torch.is_tensor(value):

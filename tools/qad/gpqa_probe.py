@@ -14,7 +14,7 @@ import re
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-DATA = "/home/yult/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/frontier/gpqa_diamond.parquet"
+DATA = "/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/frontier/gpqa_diamond.parquet"
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -43,12 +43,18 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-tokens", type=int, default=16384)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--ids", default="", help="comma list of question indices (0-based)")
+    ap.add_argument("--timeout", type=int, default=3600, help="per-request timeout (s)")
     args = ap.parse_args()
 
     import pandas as pd
     df = pd.read_parquet(DATA)
     rows = [{"i": i, "q": str(r["question"]), "gold": str(r["answer"]).strip().upper()}
             for i, (_, r) in enumerate(df.iterrows())]
+    if args.ids:
+        want = {int(x) for x in args.ids.split(",") if x.strip()}
+        rows = [r for r in rows if r["i"] in want]
+        print(f"filtered to {len(rows)} ids: {sorted(want)}", flush=True)
     print(f"loaded {len(rows)} GPQA-Diamond questions", flush=True)
 
     def one(p):
@@ -57,8 +63,9 @@ def main():
                   "End your response with a line in the format: Answer: <letter>")
         try:
             resp = post(args.api, {"model": args.model, "temperature": 0, "max_tokens": args.max_tokens,
-                                   "chat_template_kwargs": {"enable_thinking": True},
-                                   "messages": [{"role": "user", "content": prompt}]})
+                                   "chat_template_kwargs": {"reasoning_effort": "high"},
+                                   "messages": [{"role": "user", "content": prompt}]},
+                        timeout=args.timeout)
             ch = resp["choices"][0]
             content = ch["message"].get("content") or ""
             reasoning = ch["message"].get("reasoning_content") or ""
@@ -71,9 +78,23 @@ def main():
             rec.update({"correct": 0, "error": repr(e)[:200]})
         return rec
 
+    # resume: keep completed questions and append only the rest
     res = []
-    with open(args.out, "w") as fout, ThreadPoolExecutor(max_workers=args.workers) as ex:
-        for fut in as_completed([ex.submit(one, p) for p in rows]):
+    try:
+        with open(args.out, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    res.append(json.loads(line))
+                except Exception:
+                    pass
+    except FileNotFoundError:
+        pass
+    done = {r.get("i") for r in res}
+    todo = [p for p in rows if p["i"] not in done]
+    print(f"loaded {len(rows)} GPQA-Diamond questions; already done {len(done)}; todo {len(todo)}", flush=True)
+
+    with open(args.out, "a") as fout, ThreadPoolExecutor(max_workers=args.workers) as ex:
+        for fut in as_completed([ex.submit(one, p) for p in todo]):
             r = fut.result()
             res.append(r)
             fout.write(json.dumps(r, ensure_ascii=False) + "\n")
