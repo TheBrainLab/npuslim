@@ -127,7 +127,9 @@ def main():
                 "messages": [{"role": "user", "content": c["prompt"]}],
             }
             if not args.enable_thinking:
-                payload["chat_template_kwargs"] = {"enable_thinking": False}
+                # GLM-5.3-Flash chat template selects reasoning_effort; keep
+                # MMLU-Pro short-answer runs fast and deterministic.
+                payload["chat_template_kwargs"] = {"reasoning_effort": "low"}
             resp = post(args.api, payload)
             content = (resp["choices"][0]["message"].get("content") or "")
             pred, parsed = extract_answer(content)

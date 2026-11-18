@@ -18,7 +18,7 @@ import random
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-WIKITEXT = "/home/yult/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/wikitext_train.txt"
+WIKITEXT = "/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/wikitext_train.txt"
 CHARS_PER_TOKEN = 4.0
 KEYS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))

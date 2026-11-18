@@ -15,7 +15,7 @@ import re
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-DATA = "/home/yult/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/frontier/aime_2026.parquet"
+DATA = "/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/frontier/aime_2026.parquet"
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -61,7 +61,7 @@ def main():
         prompt = p["problem"] + "\n\nSolve the problem. End your response with a line in the format: Exact Answer: <integer>"
         try:
             resp = post(args.api, {"model": args.model, "temperature": 0, "max_tokens": args.max_tokens,
-                                   "chat_template_kwargs": {"enable_thinking": True},
+                                   "chat_template_kwargs": {"reasoning_effort": "high"},
                                    "messages": [{"role": "user", "content": prompt}]})
             ch = resp["choices"][0]
             content = ch["message"].get("content") or ""
@@ -76,9 +76,23 @@ def main():
             rec.update({"correct": 0, "error": repr(e)[:200]})
         return rec
 
+    # resume: keep completed problems and append only the rest
     res = []
-    with open(args.out, "w") as fout, ThreadPoolExecutor(max_workers=args.workers) as ex:
-        for fut in as_completed([ex.submit(one, p) for p in problems]):
+    try:
+        with open(args.out, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    res.append(json.loads(line))
+                except Exception:
+                    pass
+    except FileNotFoundError:
+        pass
+    done = {r.get("idx") for r in res}
+    todo = [p for p in problems if p["idx"] not in done]
+    print(f"loaded {len(problems)} AIME 2026 problems; already done {len(done)}; todo {len(todo)}", flush=True)
+
+    with open(args.out, "a") as fout, ThreadPoolExecutor(max_workers=args.workers) as ex:
+        for fut in as_completed([ex.submit(one, p) for p in todo]):
             r = fut.result()
             res.append(r)
             fout.write(json.dumps(r, ensure_ascii=False) + "\n")

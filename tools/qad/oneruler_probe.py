@@ -21,7 +21,7 @@ import random
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-DATA_DIR = "/home/yult/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/frontier/oneruler"
+DATA_DIR = "/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/frontier/oneruler"
 LANGS = ["en", "zh", "hi", "sw", "st", "ta"]
 LENGTHS = [4096, 8192, 16384]
 TASKS = ["niah_single", "niah_none", "niah_multikey", "niah_multiquery", "niah_multivalue", "cwe", "cwe_easy"]
