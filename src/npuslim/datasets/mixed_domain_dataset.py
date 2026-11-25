@@ -43,6 +43,12 @@ class MixedDomainDataset(BaseDataset):
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
+        # For VLM models the resource manager passes an AutoProcessor.  This
+        # dataset is text-only, so use its tokenizer; otherwise a bare string
+        # is interpreted as an image URL by the Qwen3-VL processor.
+        tokenizer = getattr(self.processor, "tokenizer", None)
+        if tokenizer is not None:
+            self.processor = tokenizer
         if not data_paths:
             if not data_path:
                 raise ValueError("MixedDomainDataset requires data_path or data_paths")
