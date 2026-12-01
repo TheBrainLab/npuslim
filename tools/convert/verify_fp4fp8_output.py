@@ -104,7 +104,7 @@ def main() -> None:
                         consumed.add(companion)
             if f"{base}.weight_scale" in out_idx:
                 gained.update(
-                    f"{base}.weight_scale", f"{base}.weight_offset", f"{base}.scale_bias"
+                    [f"{base}.weight_scale", f"{base}.weight_offset", f"{base}.scale_bias"]
                 )
     expected = (set(src_idx) - consumed) | gained
     missing = sorted(expected - set(out_idx))
@@ -121,7 +121,7 @@ def main() -> None:
     assert quant_type == "W4A8_DYNAMIC", quant_type
     packed_count = sum(
         1 for k, v in description.items()
-        if isinstance(v, str) and v == "W4A8_DYNAMIC"
+        if isinstance(v, str) and v == "W4A8_DYNAMIC" and k not in ("model_quant_type",)
     )
     logger.info(f"[2] description: type={quant_type} group_size={group_size} "
                 f"packed_tensors={packed_count}")
