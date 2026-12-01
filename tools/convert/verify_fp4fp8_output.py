@@ -91,18 +91,21 @@ def main() -> None:
     description = json.loads((out / "quant_model_description.json").read_text())
 
     # 1) index completeness -------------------------------------------------
+    # scale companion consumed rules:
+    #   - quantized module  -> output has weight_scale (companions gained)
+    #   - skip-dequant module (BF16 passthrough) -> source scale consumed too
+    #   - engram.embed pair -> byte-exact passthrough (scale PRESENT in output)
     consumed: set[str] = set()
     gained: set[str] = set()
     for key in src_idx:
         if key.endswith(".weight"):
             base = key[: -len(".weight")]
+            has_scale_out = f"{base}.weight_scale" in out_idx
             for suffix in (".scale", ".weight_scale_inv", ".weight_scale", ".scales"):
                 companion = f"{base}{suffix}"
-                if companion in src_idx:
-                    # consumed iff output has weight_scale for this module
-                    if f"{base}.weight_scale" in out_idx:
-                        consumed.add(companion)
-            if f"{base}.weight_scale" in out_idx:
+                if companion in src_idx and not companion.endswith(".engram.embed.scale"):
+                    consumed.add(companion)
+            if has_scale_out:
                 gained.update(
                     [f"{base}.weight_scale", f"{base}.weight_offset", f"{base}.scale_bias"]
                 )
