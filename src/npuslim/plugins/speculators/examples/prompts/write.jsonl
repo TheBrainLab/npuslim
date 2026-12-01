@@ -1,0 +1,6 @@
+{"id": "write-0", "task": "write", "messages": [{"role": "user", "content": "Write a 400-word short story about a lighthouse keeper who finds a letter in a bottle written by their future self."}]}
+{"id": "write-1", "task": "write", "messages": [{"role": "user", "content": "Write a product announcement for a pocket translator that works offline, in a calm and specific voice."}]}
+{"id": "write-2", "task": "write", "messages": [{"role": "user", "content": "Write a letter from a city mayor explaining why a new park will replace a parking lot."}]}
+{"id": "write-3", "task": "write", "messages": [{"role": "user", "content": "Write a scene of dialogue in which two chefs argue about whether salt belongs in a sweet pastry."}]}
+{"id": "write-4", "task": "write", "messages": [{"role": "user", "content": "Write a travel diary entry for a night train through the mountains, about 350 words."}]}
+{"id": "write-5", "task": "write", "messages": [{"role": "user", "content": "Write an opening paragraph of a mystery novel set in a library after closing time."}]}

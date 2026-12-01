@@ -1,0 +1,4 @@
+# One host per line. The first host is the master.
+# Blank lines and comments are ignored.
+# node-0
+# node-1

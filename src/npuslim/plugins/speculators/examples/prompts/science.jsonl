@@ -1,0 +1,6 @@
+{"id": "science-0", "task": "science", "messages": [{"role": "user", "content": "Explain, step by step, why the sky is blue and sunsets are red. Keep the explanation under 300 words."}]}
+{"id": "science-1", "task": "science", "messages": [{"role": "user", "content": "Explain how a lithium-ion battery stores and releases energy, at the level of electrodes and ions."}]}
+{"id": "science-2", "task": "science", "messages": [{"role": "user", "content": "Why does ice float on water? Include the role of hydrogen bonds."}]}
+{"id": "science-3", "task": "science", "messages": [{"role": "user", "content": "Explain CRISPR in plain language: what is cut, what guides the cut, and what a repair can change."}]}
+{"id": "science-4", "task": "science", "messages": [{"role": "user", "content": "Why do seasons happen? Correct the common claim that Earth is closer to the Sun in summer."}]}
+{"id": "science-5", "task": "science", "messages": [{"role": "user", "content": "Explain the difference between speed and velocity, then between mass and weight, with one example each."}]}

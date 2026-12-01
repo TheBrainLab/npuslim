@@ -1,0 +1,6 @@
+{"id": "qa-0", "task": "qa", "messages": [{"role": "user", "content": "Explain the difference between a process and a thread, with one concrete example of when you would use each."}]}
+{"id": "qa-1", "task": "qa", "messages": [{"role": "user", "content": "What is the CAP theorem, and how does it show up when designing a distributed database?"}]}
+{"id": "qa-2", "task": "qa", "messages": [{"role": "user", "content": "Why do airplanes fly? Answer from lift, angle of attack, and Newton's third law, in plain language."}]}
+{"id": "qa-3", "task": "qa", "messages": [{"role": "user", "content": "Compare TCP and UDP. When is packet loss acceptable?"}]}
+{"id": "qa-4", "task": "qa", "messages": [{"role": "user", "content": "What causes tides, and why are there usually two high tides a day?"}]}
+{"id": "qa-5", "task": "qa", "messages": [{"role": "user", "content": "How does a vaccine train the immune system without causing the disease?"}]}

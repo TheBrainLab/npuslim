@@ -1,0 +1,34 @@
+# Speculative decoding on Ascend.
+# Python 3.11. Install CANN first and source its set_env.sh.
+# Then: pip install -r requirements.txt && pip install -e . --no-build-isolation
+#
+# torch / torch_npu / vllm / vllm-ascend come from the CANN and vLLM-Ascend
+# builds for this machine. Do not replace them with a PyPI torch wheel.
+
+# Library
+aiohttp
+click
+datasets>=4.0.0,<=5.1.0
+httpx
+huggingface-hub
+loguru>=0.7.2,<=0.7.3
+numpy>=2.0.0,<=2.5.4
+openai>=2.0.0
+protobuf
+psutil
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+rich
+safetensors
+tqdm>=4.66.3,<=4.70.1
+transformers>=5.0.0,<=5.19.0
+typer>=0.12.0
+
+# Data generation and evaluation clients
+# vllm and vllm-ascend: use the Ascend build (this release was run on vLLM 0.30.0)
+
+# Optional benchmark scripts under scripts/evaluate
+guidellm~=0.7.1
+matplotlib
+scikit-learn
+scipy
