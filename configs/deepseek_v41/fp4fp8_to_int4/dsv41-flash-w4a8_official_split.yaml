@@ -1,0 +1,47 @@
+metadata:
+  name: "DeepSeek_V41_Flash_W4A8_official_split"
+  description: >-
+    ★ 推荐部署变体：对齐官方 W8A8 产物（DeepSeek-V4.1-Flash-1017-w8a8）的量化划分——
+    仅量化 routed/shared experts + attn.wq_b(+indexer.wq_b)；MLA latent 投影
+    (wq_a/wkv/compressor.wkv/wo_a/wo_b) 与 mtp.main_proj、engram.wkv 保持 FLOAT
+    （算法会反量化为 BF16，与官方一致）。官方经验表明 vllm-ascend MLA 路径要求
+    这些投影保持非量化（GLM5 kv_b_proj 同款约束）。
+    对比基准臂 = 官方 W8A8：/home/yult/llm_infer_workspace/models/DeepSeek-V4.1-Flash-1017-w8a8
+
+resources:
+  - id: dsv41
+    type: DeepSeekV41
+    path: /mnt/slow/models/DeepSeek-V4.1-Flash
+    device_map: cpu
+
+recipe:
+  - name: "FP4FP8_to_W4A8_official_split"
+    type: compressor
+    model: "@dsv41"
+    algorithm:
+      type: FP4FP8ToInt4
+      save_backend: npu
+      group_size: 32
+      quantize_mtp: true
+    ignore_layers:
+      # MLA latent/output 投影 → 反量化 BF16（官方 W8A8 亦保持 FLOAT）
+      - "*.attn.wq_a"
+      - "*.attn.wkv"
+      - "*.attn.compressor.wkv"
+      - "*.attn.wo_a"
+      - "*.attn.wo_b"
+      # 官方保持 FLOAT 的其余模块
+      - "*main_proj"
+      - "*.engram.wkv"
+    execution:
+      mode: streaming
+      chunk_size: 1
+      resume: false
+    saver:
+      type: StreamingHuggingFaceSaver
+      save_dir: "/mnt/slow/ylt/dsv41_w4a8"
+
+# 官方 W8A8 产物量化划分（quant_model_description.json 实测统计）：
+#   W8A8_DYNAMIC: ffn.experts.*.{w1,w2,w3}(47232) + shared_experts(129) + *.wq_b(51, 含 indexer.wq_b/mtp)
+#   FLOAT: wq_a/wkv/wo_a/wo_b、main_proj、engram.wkv、indexer.wk/weights_proj、
+#          ffn.gate、norms、embed/head、vision、engram.embed、hc_*、attn_sink

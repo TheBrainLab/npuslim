@@ -232,10 +232,22 @@ per group: amax = max|W[:, kg:(k+1)g]|;  s = amax / 7;  q = clamp(round(W/s), -8
 ### P7 全量转换 + 验证（WP7）
 - 运行（输出至 `/mnt/slow`，预计 3–6h）：
   ```bash
-  docker exec -d <容器> bash -c "cd /path/npuslim_repo_glm53 && nohup python tools/run.py \
-      -c configs/deepseek_v41/fp4fp8_to_int4/dsv41-flash-w4a8.yaml \
-      > logs/run_dsv41_w4a8.log 2>&1 &"
+  ssh 10.1.0.57 'docker run -d --name dsv41-convert \
+    -v /home/yult/llm_infer_workspace/ylt:/ws -v /mnt/slow:/mnt/slow \
+    -w /ws/npuslim_repo_glm53 -e PYTHONPATH=/ws/npuslim_repo_glm53/src \
+    --shm-size=64g vllm-ascend-npuslim:v0.23.0rc1-a3 \
+    sh -c "python tools/run.py -c configs/deepseek_v41/fp4fp8_to_int4/dsv41-flash-w4a8.yaml \
+    > logs/run_dsv41_w4a8.log 2>&1"'
   ```
+  实际输出目录（saver 按配置相对路径嵌套）：
+  `/mnt/slow/ylt/dsv41_w4a8/deepseek_v41/fp4fp8_to_int4/dsv41-flash-w4a8/`
+  实测速率 ~2.5–3 min/chunk（40 chunks + backfill + MTP，ETA ~3h）；engram 层（1/14）
+  字节透传成功、峰值内存 ~17GB；`resume:false`（框架约束 resume×quantize_mtp 互斥）。
+- **中途抽查（2026-12-01 运行中实测，真实张量）**：
+  - 布局：`attn.wq_a` 打包 int8 [640,5120] + scale fp32 [1280,160] + scale_bias [1280,1]；
+    `experts.0.w1` [1152,5120]/[2304,160]；`experts.0.w2`（行并行）[2560,2304]/[5120,72]/**sb [5120,16]** ✓
+  - 数值：stored scale == amax/7（bit-exact）；unpack(q) == round(dec/s)（0 差异）；
+    **FP8→INT4 rel-MSE 9.65e-3、FP4→INT4 rel-MSE 1.03e-2，逐点误差 ≤ 0.5×scale（RTN 理论界）** ✓
 - 验收清单：
   1. **完整性**：输出 index 覆盖 96085 个张量（数量与源一致；passthrough 的 engram 两个 shard 字节级一致）。
   2. **描述正确**：`quant_model_description.json` 每张量 type 正确（W4A8_DYNAMIC / FLOAT），`group_size` 正确，`config.json` 无 `quantization_config`。
@@ -249,6 +261,15 @@ per group: amax = max|W[:, kg:(k+1)g]|;  s = amax / 7;  q = clamp(round(W/s), -8
 ---
 
 ## 8. 后续阶段（不在本次范围，备忘）
+
+### 8.0 评测对比基线（2026-12-01 确认）
+
+- **不存在 BF16 参照**：官方发布即 fp8/fp4 精度；自解 BF16 ≈1.05TB NPU 权重，本集群 64GB×8 机型需 ≥3 节点且拓扑未验证，不现实也不必要（fp8→BF16 解码无损）。
+- **基线 = 官方 W8A8 产物**（已在本机共享盘）：`/home/yult/llm_infer_workspace/models/DeepSeek-V4.1-Flash-1017-w8a8`（728GB，INT8 Engram + DSpark，教程/同事验证路径）。对比口径：**npuslim W4A8 vs 官方 W8A8**。
+- **官方 W8A8 配方（quant_model_description.json 实测）**：W8A8 = routed experts + shared experts + `*.wq_b`(含 indexer.wq_b)；**FLOAT = wq_a/wkv/wo_a/wo_b、main_proj、engram.wkv** 等全部 MLA latent 投影 → 与 GLM5 经验一致（vllm-ascend MLA 要求 latent 投影非量化）。**npuslim W4A8 部署变体应按此划分**（已建 `configs/deepseek_v41/fp4fp8_to_int4/dsv41-flash-w4a8_official_split.yaml`，经 ignore_layers 反量化为 BF16）；当前运行的"全线性 W4A8"产物留作激进变体对照。
+- **显存测算（552B）**：官方 W8A8 NPU 侧 ~530GB → 64GB×8 机型单节点放不下，**2 节点**（Ray，GLM 双节点模式）；npuslim W4A8 g=32 ≈420GB（int4 272 + fp32 scale 68 + fp32 offset 68）→ 单节点极限、双节点宽裕；**g=0 per-channel ≈285GB → 单节点可行**。Phase-2a 按此选择拓扑。
+- **基准集（对齐 多模型测评对比_BF16_vs_W4A8.md 口径）**：P0 主终点 = MMLU-Pro 全量（12,032，0-shot CoT/temp0/max2048/letter exact）+ LiveCodeBench v6（1,055，官方判分/temp0/8192）；多模态轴 = MMMU val（900，官方 prompt/low/1024，需完整 VL 服务，不能 --language-model-only）；建议低成本补充 wikitext-2 ppl（标准"明确代价"指标）与 GSM8K 全量（GLM 实践最敏感文本轴）。两臂同协议逐题配对，拓扑差异登记为 caveat。
+- **前置条件**：deepseek 专用镜像（`quay.io/ascend/vllm-ascend:deepseek-v4.1-flash-a3`，.57 本地无、外网 pull 未确认）→ 需向部署同事获取；第二节点（GLM 配对为 57+47）。
 
 - **Phase-2a W4A8 部署冒烟（所需条件已具备）**：部署路径已被同事打通——`ref_scripts/start_ep_opt_ds4.1_zzw.sh`
   （DP2×TP8×EP16 双节点 A3，`--quantization ascend`，`--tokenizer-mode deepseek_v41`，engram
