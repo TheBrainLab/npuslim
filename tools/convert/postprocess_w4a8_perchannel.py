@@ -66,9 +66,12 @@ def main():
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
     src, dst = Path(args.input), Path(args.output)
-    if dst.exists():
-        print(f"[perchannel] {dst} already exists, skipping", flush=True)
+    if (dst / "model.safetensors.index.json").exists():
+        print("[perchannel] output complete, skipping", flush=True)
         return
+    if dst.exists():
+        print("[perchannel] incomplete stub dir found, removing", flush=True)
+        shutil.rmtree(dst)
     dst.mkdir(parents=True)
     index = json.loads((src / "model.safetensors.index.json").read_text())["weight_map"]
     desc = json.loads((src / "quant_model_description.json").read_text())

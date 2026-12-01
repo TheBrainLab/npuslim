@@ -53,9 +53,12 @@ def main():
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
     src, dst = Path(args.input), Path(args.output)
-    if dst.exists():
-        print("[engram] output exists, skipping", flush=True)
+    if (dst / "model.safetensors.index.json").exists():
+        print("[engram] output complete, skipping", flush=True)
         return
+    if dst.exists():
+        print("[engram] incomplete stub dir found, removing", flush=True)
+        shutil.rmtree(dst)
     dst.mkdir(parents=True)
 
     index = json.loads((src / "model.safetensors.index.json").read_text())["weight_map"]

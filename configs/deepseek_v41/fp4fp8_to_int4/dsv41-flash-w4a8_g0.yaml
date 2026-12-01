@@ -1,0 +1,38 @@
+metadata:
+  name: "DeepSeek_V41_Flash_W4A8_g0_perchannel"
+  description: >-
+    部署最终配置：per-channel (g=0)。实测结论（Phase-2a）：v0.32 vllm_ascend W4A8 INT Linear
+    仅支持 per-channel，per-group(g=32) 不可部署（ValueError: W4A8 INT Linear supports
+    per-channel weights, not per-group weights）。模块划分与官方 W8A8 一致：
+    仅量化 routed/shared experts + *.wq_b；MLA latent 投影/main_proj/engram.wkv 反量化 BF16。
+
+resources:
+  - id: dsv41
+    type: DeepSeekV41
+    path: /mnt/slow/models/DeepSeek-V4.1-Flash
+    device_map: cpu
+
+recipe:
+  - name: "FP4FP8_to_W4A8_g0"
+    type: compressor
+    model: "@dsv41"
+    algorithm:
+      type: FP4FP8ToInt4
+      save_backend: npu
+      group_size: 0
+      quantize_mtp: true
+    ignore_layers:
+      - "*.attn.wq_a"
+      - "*.attn.wkv"
+      - "*.attn.compressor.wkv"
+      - "*.attn.wo_a"
+      - "*.attn.wo_b"
+      - "*main_proj"
+      - "*.engram.wkv"
+    execution:
+      mode: streaming
+      chunk_size: 1
+      resume: false
+    saver:
+      type: StreamingHuggingFaceSaver
+      save_dir: "/mnt/slow/ylt/dsv41_w4a8"
