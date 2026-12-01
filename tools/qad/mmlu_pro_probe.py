@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import time
 import urllib.request
@@ -68,6 +69,14 @@ def extract_answer(text):
     return "", False
 
 
+def _load_dataframe(path):
+    """Load MMLU-Pro data by extension: .parquet (needs pyarrow) or .jsonl(pandas only)."""
+    p = str(path)
+    if p.endswith(".parquet"):
+        return pd.read_parquet(p)
+    return pd.read_json(p, lines=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--api", required=True)
@@ -81,7 +90,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    df = pd.read_parquet(args.data)
+    df = _load_dataframe(args.data)
     if args.limit:
         df = df.head(args.limit).copy()
     cases = []
@@ -127,9 +136,13 @@ def main():
                 "messages": [{"role": "user", "content": c["prompt"]}],
             }
             if not args.enable_thinking:
-                # GLM-5.3-Flash chat template selects reasoning_effort; keep
-                # MMLU-Pro short-answer runs fast and deterministic.
-                payload["chat_template_kwargs"] = {"reasoning_effort": "low"}
+                # MMLU-Pro is a non-thinking short-answer run. GLM-5.2's
+                # template only recognizes reasoning_effort=high; without
+                # enable_thinking=false it falls back to Max reasoning.
+                payload["chat_template_kwargs"] = {
+                    "enable_thinking": False,
+                    "reasoning_effort": "low",
+                }
             resp = post(args.api, payload)
             content = (resp["choices"][0]["message"].get("content") or "")
             pred, parsed = extract_answer(content)
@@ -144,6 +157,7 @@ def main():
         return rec
 
     res = []
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
     with open(args.out, "a", encoding="utf-8") as fout, ThreadPoolExecutor(max_workers=args.workers) as ex:
         futs = [ex.submit(one, c) for c in todo]
         for fut in as_completed(futs):
