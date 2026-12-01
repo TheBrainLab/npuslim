@@ -45,6 +45,8 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--ids", default="", help="comma list of question indices (0-based)")
     ap.add_argument("--timeout", type=int, default=3600, help="per-request timeout (s)")
+    ap.add_argument("--enable-thinking", action="store_true")
+    ap.add_argument("--reasoning-effort", default="high")
     args = ap.parse_args()
 
     import pandas as pd
@@ -63,7 +65,7 @@ def main():
                   "End your response with a line in the format: Answer: <letter>")
         try:
             resp = post(args.api, {"model": args.model, "temperature": 0, "max_tokens": args.max_tokens,
-                                   "chat_template_kwargs": {"reasoning_effort": "high"},
+                                   "chat_template_kwargs": {**({"reasoning_effort": args.reasoning_effort} if args.reasoning_effort else {}), **({"enable_thinking": True} if args.enable_thinking else {})},
                                    "messages": [{"role": "user", "content": prompt}]},
                         timeout=args.timeout)
             ch = resp["choices"][0]
