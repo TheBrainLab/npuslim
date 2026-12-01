@@ -27,7 +27,7 @@ recipe:
     execution:
       mode: streaming
       chunk_size: 1         # 必须=1: engram 层单层 ~115GB 峰值内存（1TB 主机安全）
-      resume: true
+      resume: false         # 框架约束: resume 与 quantize_mtp 互斥；中断则整体重跑
     saver:
       type: StreamingHuggingFaceSaver
       save_dir: "/mnt/slow/ylt/dsv41_w4a8"
