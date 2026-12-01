@@ -1,0 +1,6 @@
+{"id": "translate-0", "task": "translate", "messages": [{"role": "user", "content": "Translate the following into Chinese, keeping technical terms accurate:\nThe scheduler admits a new request on the first chunk, not only when the whole sequence fits."}]}
+{"id": "translate-1", "task": "translate", "messages": [{"role": "user", "content": "Translate into English:\n检查点先写到节点本地的内存盘，再按 16MB 一块复制到共享文件系统。"}]}
+{"id": "translate-2", "task": "translate", "messages": [{"role": "user", "content": "Translate into Chinese:\nSpeculative decoding drafts several tokens and the target model verifies them in one forward pass."}]}
+{"id": "translate-3", "task": "translate", "messages": [{"role": "user", "content": "Translate into English:\n第 1 位准确率已经到 0.84，整段平均还在 0.37 左右。"}]}
+{"id": "translate-4", "task": "translate", "messages": [{"role": "user", "content": "Translate into Chinese:\nDo not use the local node to write the checkpoint. Any other node may be the master."}]}
+{"id": "translate-5", "task": "translate", "messages": [{"role": "user", "content": "Translate into English:\n共享文件系统上有一百四十万个小文件时，单次大文件写入也可能停住。"}]}

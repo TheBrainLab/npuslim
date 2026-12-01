@@ -1,0 +1,6 @@
+{"id": "tool-0", "task": "tool", "messages": [{"role": "user", "content": "You can call a tool get_weather(city). The user asks: should I carry an umbrella in Shanghai tomorrow? Show the tool call and then the final answer assuming the tool returns rain probability 0.8."}]}
+{"id": "tool-1", "task": "tool", "messages": [{"role": "user", "content": "You can call search(query) and calculate(expression). The user asks for the population of Tokyo times 2. Show the calls and the final number, assuming search returns 14 million."}]}
+{"id": "tool-2", "task": "tool", "messages": [{"role": "user", "content": "Write a JSON tool call to book_flight(from, to, date) for a user who says: I need to fly from Beijing to Shenzhen next Monday."}]}
+{"id": "tool-3", "task": "tool", "messages": [{"role": "user", "content": "A filesystem tool list_dir(path) and read_file(path) is available. The user wants the titles of markdown files in /notes. Show the calls."}]}
+{"id": "tool-4", "task": "tool", "messages": [{"role": "user", "content": "Tool send_email(to, subject, body). Draft the call that emails a one-line meeting reminder to ada@example.com for 15:00."}]}
+{"id": "tool-5", "task": "tool", "messages": [{"role": "user", "content": "Tool sql_query(database, query). The user wants the top 5 customers by revenue in 2024 from the sales database. Show the call only."}]}
