@@ -37,6 +37,12 @@ AlgorithmRegistry.register_lazy(
     "npuslim.qad.glm_rotation_quant",
     aliases=["gptq_glm_rotation", "gptq_glmrot"],
 )
+# FP4/FP8 源 checkpoint -> Ascend W4A8 数据无关转换（DeepSeek-V4.1-Flash 等）
+AlgorithmRegistry.register_lazy(
+    "FP4FP8ToInt4",
+    ".quantization.fp4fp8_to_int4.fp4fp8_to_int4_algo",
+    aliases=["FP8ToInt4", "W4A8Convert", "fp4fp8_to_int4"],
+)
 
 __all__ = [
     "BaseAlgorithm",
