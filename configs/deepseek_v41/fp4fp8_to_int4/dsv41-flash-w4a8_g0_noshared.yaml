@@ -1,0 +1,39 @@
+metadata:
+  name: "DeepSeek_V41_Flash_W4A8_g0_noshared"
+  description: >-
+    夜间实测后的可部署变体：g=0 per-channel + routed experts W4A8 + shared experts 保持 BF16。
+    依据: routed fused_moe W4A8 路径在 v0.32 实测通过，shared experts 的 W4A8 linear 路径
+    存在 NZ 格式缺口（aclnnQuantMatmulWeightNz EZ1001，见踩坑记录 #27）——shared 仅 ~3% 参数，
+    BF16 代价极小，待内核补丁后可再切回 W4A8/W8A8。
+
+resources:
+  - id: dsv41
+    type: DeepSeekV41
+    path: /mnt/slow/models/DeepSeek-V4.1-Flash
+    device_map: cpu
+
+recipe:
+  - name: "FP4FP8_to_W4A8_g0_noshared"
+    type: compressor
+    model: "@dsv41"
+    algorithm:
+      type: FP4FP8ToInt4
+      save_backend: npu
+      group_size: 0
+      quantize_mtp: true
+    ignore_layers:
+      - "*.attn.wq_a"
+      - "*.attn.wkv"
+      - "*.attn.compressor.wkv"
+      - "*.attn.wo_a"
+      - "*.attn.wo_b"
+      - "*main_proj"
+      - "*.engram.wkv"
+      - "*.shared_experts.*"
+    execution:
+      mode: streaming
+      chunk_size: 1
+      resume: false
+    saver:
+      type: StreamingHuggingFaceSaver
+      save_dir: "/mnt/slow/ylt/dsv41_w4a8"
