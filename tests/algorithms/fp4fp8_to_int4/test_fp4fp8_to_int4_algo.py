@@ -89,7 +89,7 @@ def test_process_chunk_quantizes_fp8_and_fp4():
     assert tt["layers.0.attn.wq_a.weight"] == "W4A8_DYNAMIC"
     assert tt["layers.0.attn.wq_a.weight_scale"] == "FLOAT"
     assert tt["layers.0.attn.wq_a.scale_bias"] == "FLOAT"
-    assert "layers.0.ffn.gate.weight" not in tt  # left to default FLOAT
+    assert tt["layers.0.ffn.gate.weight"] == "FLOAT"  # NPU saver requires explicit type
 
 
 def test_process_chunk_quantized_values_match_reference():

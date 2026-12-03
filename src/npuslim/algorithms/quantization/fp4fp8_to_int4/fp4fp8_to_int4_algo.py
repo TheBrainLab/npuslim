@@ -135,6 +135,7 @@ class FP4FP8ToInt4Algorithm(BaseQuantizationAlgorithm):
 
             if not self._is_quantized_storage(weight):
                 # Floating weight (BF16/F32): nothing to convert.
+                tensor_types[full_weight] = "FLOAT"
                 self._stats["passthrough"] += 1
                 continue
             if scale_name is None:
@@ -177,6 +178,15 @@ class FP4FP8ToInt4Algorithm(BaseQuantizationAlgorithm):
             tensor_types[f"{prefix}.{base}.weight_offset"] = "FLOAT"
             tensor_types[f"{prefix}.{base}.scale_bias"] = "FLOAT"
             self._stats["quantized"] += 1
+
+        # The NPU saver requires a type for every tensor in the chunk, not just
+        # the converted weights. Non-weight tensors (bias/norm/engram scales/
+        # hyper-connection scalars) are always kept as FLOAT.
+        for rel_name in tensors:
+            if rel_name.endswith(".weight"):
+                continue
+            full_name = f"{prefix}.{rel_name}" if prefix else rel_name
+            tensor_types.setdefault(full_name, "FLOAT")
 
     # ------------------------------------------------------------------
     # helpers
