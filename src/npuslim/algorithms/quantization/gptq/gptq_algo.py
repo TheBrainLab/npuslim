@@ -8,6 +8,7 @@ Design goal:
 
 from __future__ import annotations
 
+import fnmatch
 import math
 import re
 from types import SimpleNamespace
@@ -111,6 +112,10 @@ class BatchedGPTQModule:
         percdamp: float = 0.01,
         preproc_hessian: bool = True,
         hessian_device=None,
+        rtn: bool = False,
+        ssz: bool = False,
+        ssz_step: int = 10,
+        clip_search: Optional[Dict] = None,
     ):
         self._slice_linears = slice_linears
         self._CH = len(slice_linears)
@@ -120,6 +125,18 @@ class BatchedGPTQModule:
         self.sym = bool(sym)
         self.percdamp = float(percdamp)
         self.preproc_hessian = bool(preproc_hessian)
+        # E8: RTN mode for batched expert slices — skip Hessian compensation.
+        self.rtn = bool(rtn)
+        # SSZ per-channel scale refinement (rtn base, ref: msmodelslim ssz.py)
+        self.ssz = bool(ssz)
+        self.ssz_step = int(ssz_step)
+        self.clip_cfg = dict(clip_search) if clip_search else None
+        self.omni_steps = int(clip_search.get("omni_steps", 0)) if clip_search else 0
+        if self.omni_steps > 0:
+            logger.warning(
+                "[GPTQ] omni refine is only wired for the per-expert 2D path "
+                "(expert_chunk_size=1); ignoring in BatchedGPTQModule"
+            )
         self._hdev = hessian_device if hessian_device is not None else slice_linears[0].weight.device
 
         w0 = slice_linears[0].weight.data
@@ -131,8 +148,15 @@ class BatchedGPTQModule:
         # Each batch's contrib (X@X.T) is computed on GPU and immediately
         # transferred to CPU via .to(self._hdev). This is the same pattern
         # as BaseHessianModule.add_batch.
-        self.H = torch.zeros(self._CH, self.infeatures, self.infeatures, device=self._hdev)
+        # E8 rtn mode: Hessian is never accumulated nor consumed — skip the
+        # [CH, in, in] allocation entirely.
+        if self.rtn:
+            self.H = None
+        else:
+            self.H = torch.zeros(self._CH, self.infeatures, self.infeatures, device=self._hdev)
         self.nsamples = torch.zeros(self._CH, device=self._hdev)
+        self._x_abs_sum = torch.zeros(self._CH, self.infeatures, device=self._hdev)  # [CH, in] for scale search
+        self._x_abs_max = torch.zeros(self._CH, self.infeatures, device=self._hdev)  # [CH, in] abs-max (AWQ alpha-search stat)
         self.preproc_done = False
         self.last_metrics: Dict[str, float] = {}
         self._hinv_fallback: Optional[str] = None
@@ -152,6 +176,17 @@ class BatchedGPTQModule:
         """Compatibility: return first slice for pack access."""
         return self._slice_linears[0]
 
+    @property
+    def x_abs_mean(self) -> torch.Tensor:
+        """Per-input-channel activation abs-mean [CH, in] for scale search."""
+        ns = self.nsamples.clamp(min=1).to(self._hdev).view(-1, 1)  # [CH, 1]
+        return self._x_abs_sum / ns  # [CH, in]
+
+    @property
+    def x_abs_max(self) -> torch.Tensor:
+        """Per-input-channel activation abs-max [CH, in] (AWQ alpha-search stat)."""
+        return self._x_abs_max
+
     def add_batch_for_expert(self, inp: torch.Tensor, local_idx: int) -> None:
         """Accumulate Hessian contribution on CPU.
 
@@ -159,17 +194,41 @@ class BatchedGPTQModule:
         the 38 GB GPU memory that 32×BatchedGPTQModule GPU Hessian accumulators would require.
         PCIe transfer overhead is acceptable for 256-expert MoE layers.
         """
+        if self.rtn:
+            # E8: Hessian is never consumed in rtn mode — keep activation
+            # abs-sum (AWQ scale search) and nsamples (metrics) only.
+            if len(inp.shape) == 2:
+                inp = inp.unsqueeze(0)
+            if len(inp.shape) == 3:
+                inp = inp.reshape(-1, inp.shape[-1])
+            inp = inp.t().to(self.dev, dtype=torch.float32)
+            batch = inp.shape[1]
+            self._x_abs_sum[local_idx] += inp.abs().sum(dim=1).to(self._hdev)
+            self._x_abs_max[local_idx] = torch.maximum(
+                self._x_abs_max[local_idx], inp.abs().amax(dim=1).to(self._hdev)
+            )
+            self.nsamples[local_idx] += batch
+            self.H = None  # Hessian intentionally unused in rtn mode
+            return
         if len(inp.shape) == 2:
             inp = inp.unsqueeze(0)
         if len(inp.shape) == 3:
             inp = inp.reshape(-1, inp.shape[-1])
         inp = inp.t().to(self.dev, dtype=torch.float32)  # [in, batch]
         batch = inp.shape[1]
+        # Accumulate per-channel activation abs-mean for scale search (AWQ)
+        self._x_abs_sum[local_idx] += inp.abs().sum(dim=1).to(self._hdev)
+        self._x_abs_max[local_idx] = torch.maximum(
+            self._x_abs_max[local_idx], inp.abs().amax(dim=1).to(self._hdev)
+        )
         contrib = inp.matmul(inp.t())  # [in, in] on GPU
         self.H[local_idx] += contrib.to(self._hdev)  # GPU -> CPU transfer
         self.nsamples[local_idx] += batch
 
     def preproc(self) -> None:
+        if self.rtn:
+            self.preproc_done = True
+            return
         # Hessian scaling: H = (2 / nsamples) * Σ(Xi @ Xi.T)
         ns = self.nsamples.clamp(min=1).to(self._hdev).view(-1, 1, 1)  # [CH, 1, 1]
         self.H = (2.0 / ns * self.H).to(self._hdev)  # [CH, in, in] on CPU
@@ -249,7 +308,109 @@ class BatchedGPTQModule:
             hinv = hinv.to("cpu")
         return hinv
 
+    def _rtn_quantize(self, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """E8 expert RTN path (batched): round-to-nearest, no Hessian compensation.
+
+        Same static per-group scale computation and return conventions as
+        fasterquant, so downstream packing is unchanged.
+        """
+        CH, out, in_ = self._CH, self.outfeatures, self.infeatures
+        layer_name = kwargs.get("layer_name", "unknown")
+        logger.info(
+            f"[GPTQ] rtn expert quant: layer={layer_name}, CH={CH}, "
+            f"shape=[{out},{in_}], experts=[{self._expert_start_idx}.."
+            f"{self._expert_start_idx + CH - 1}]"
+        )
+        if self.ssz:
+            logger.info(
+                f"[GPTQ] ssz scale refinement enabled (step={self.ssz_step}) "
+                f"for layer={layer_name}, CH={CH}"
+            )
+        w = self._build_weight_batch().float().clone()  # [CH, out, in]
+
+        q = torch.zeros_like(w)
+        if self.groupsize != -1:
+            if self.ssz:
+                logger.warning(
+                    "[GPTQ] ssz scale refinement applies to per-channel "
+                    "(groupsize=-1) only; skipping for grouped path"
+                )
+            self.scales = []
+            self.zeros = []
+            for i in range(0, in_, self.groupsize):
+                chunk = w[:, :, i : i + self.groupsize]
+                s, z = compute_scales_with_zero(
+                    chunk.reshape(CH * out, self.groupsize), self.wbits, self.sym
+                )
+                self.scales.append(s.reshape(CH, out, 1))
+                self.zeros.append(z.reshape(CH, out, 1))
+            for i1 in range(0, in_, self.groupsize):
+                i2 = min(i1 + self.groupsize, in_)
+                g = i1 // self.groupsize
+                q[:, :, i1:i2] = quantize_with_scale_zero(
+                    w[:, :, i1:i2], self.scales[g], self.zeros[g], bits=self.wbits
+                )
+            final_scale = torch.cat(self.scales, dim=2)  # [CH, out, num_groups]
+            final_zero = torch.cat(self.zeros, dim=2)
+            g_idx = (torch.arange(in_, device=w.device) // self.groupsize).to(torch.int32)
+        else:
+            # per-channel (groupsize == -1): one scale/zero per (CH, out) row
+            s, z = compute_scales_with_zero(
+                w.reshape(CH * out, in_), bits=self.wbits, sym=self.sym
+            )
+            if self.ssz:
+                from ..ssz import ssz_calculate_scale
+
+                s = ssz_calculate_scale(
+                    w.reshape(CH * out, in_), s, bits=self.wbits, step=self.ssz_step
+                )
+            if self.clip_cfg:
+                from ..ssz import clip_search_scale
+
+                s = clip_search_scale(
+                    w.reshape(CH * out, in_),
+                    s,
+                    bits=self.wbits,
+                    lo=float(self.clip_cfg.get("lo", 0.65)),
+                    hi=float(self.clip_cfg.get("hi", 1.0)),
+                    steps=int(self.clip_cfg.get("steps", 20)),
+                    with_ssz=bool(self.clip_cfg.get("with_ssz", False)),
+                    ssz_step=self.ssz_step,
+                )
+            self.scale = s.reshape(CH, out, 1)
+            self.zero = z.reshape(CH, out, 1)
+            q = quantize_with_scale_zero(w, self.scale, self.zero, bits=self.wbits)
+            final_scale = self.scale
+            final_zero = self.zero
+            g_idx = torch.zeros(in_, dtype=torch.int32, device=w.device)
+
+        # Write results back to individual slice linears
+        for local_e in range(CH):
+            self._slice_linears[local_e].weight.data = q[local_e].to(
+                self._slice_linears[local_e].weight.data.dtype
+            )
+
+        self._w_batch = None
+        ref_weight = torch.stack(
+            [sl._weight_3d.data[sl._expert_idx] for sl in self._slice_linears], dim=0
+        )
+        norm_loss = float(torch.norm(q.cpu().float() - ref_weight.cpu().float()).item())
+        avg_loss = float(torch.mean((q - w) ** 2).item())
+        self.last_metrics = {
+            "rows": out,
+            "columns": in_,
+            "avg_loss": avg_loss,
+            "norm_loss": norm_loss,
+            "nsamples": float(self.nsamples.sum().item()),
+            "fallback": None,
+        }
+        self.free()
+        bh.empty_cache()
+        return final_scale.cpu(), final_zero.cpu(), g_idx.cpu()
+
     def fasterquant(self, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        if self.rtn:
+            return self._rtn_quantize(**kwargs)
         CH, out, in_ = self._CH, self.outfeatures, self.infeatures
         w = self._build_weight_batch().float().clone()  # [CH, out, in]
 
@@ -380,6 +541,8 @@ class BatchedGPTQModule:
     def free(self) -> None:
         self.H = None
         self._w_batch = None
+        self._x_abs_sum = None
+        self._x_abs_max = None
 
 
 class GPTQModule(BaseHessianModule):
@@ -398,6 +561,10 @@ class GPTQModule(BaseHessianModule):
         percdamp: float = 0.01,
         preproc_hessian: bool = True,
         hessian_device=None,
+        rtn: bool = False,
+        ssz: bool = False,
+        ssz_step: int = 10,
+        clip_search: Optional[Dict] = None,
     ):
         super().__init__(
             layer=layer,
@@ -411,6 +578,20 @@ class GPTQModule(BaseHessianModule):
         self.actorder = bool(actorder)
         self.static_groups = bool(static_groups)
         self.sym = bool(sym)
+        # E8: RTN mode for expert slices — skip Hessian error compensation.
+        self.rtn = bool(rtn)
+        # SSZ per-channel scale refinement (rtn base, ref: msmodelslim ssz.py)
+        self.ssz = bool(ssz)
+        self.ssz_step = int(ssz_step)
+        self.clip_cfg = dict(clip_search) if clip_search else None
+        if self.rtn:
+            self.H = None  # Hessian never accumulated/consumed in rtn mode
+
+        # OmniQuant 式激活感知 scale 精修（§6.9.2#3）：omni_steps>0 时 rtn 分支追加
+        # 捕获专家输入激活（低秩 X 形式），量化期对 clip+SSZ 的 scale 做梯度精修。
+        self.omni_steps = int(self.clip_cfg.get("omni_steps", 0)) if self.clip_cfg else 0
+        self.omni_lr = float(self.clip_cfg.get("omni_lr", 0.02)) if self.clip_cfg else 0.02
+        self._omni_x_chunks: Optional[List[torch.Tensor]] = [] if self.omni_steps > 0 else None
 
         self.scales: List[torch.Tensor] = []
         self.zeros: List[torch.Tensor] = []
@@ -419,7 +600,160 @@ class GPTQModule(BaseHessianModule):
         self.last_metrics: Dict[str, float] = {}
         self._hinv_fallback: Optional[str] = None
 
+    def add_batch(self, inp: torch.Tensor, out: torch.Tensor) -> None:
+        if self.rtn:
+            # E8: Hessian is never consumed in rtn mode — skip the [in,batch] @
+            # [batch,in] contribution and keep only activation stats (AWQ scale
+            # search) and nsamples (metrics). Mirrors BaseHessianModule.add_batch
+            # without the H update; expert slices are plain Linear (no conv).
+            if len(inp.shape) == 2:
+                inp = inp.unsqueeze(0)
+            if len(inp.shape) == 3:
+                inp = inp.reshape((-1, inp.shape[-1]))
+            inp = inp.t().to(self.dev, dtype=torch.float32)
+            batch = inp.shape[1]
+            abs_sum = inp.abs().sum(dim=1).to(self._hdev)
+            abs_max = inp.abs().amax(dim=1).to(self._hdev)
+            if self._x_abs_sum is None:
+                self._x_abs_sum = abs_sum
+            else:
+                self._x_abs_sum += abs_sum
+            if self._x_abs_max is None:
+                self._x_abs_max = abs_max
+            else:
+                self._x_abs_max = torch.maximum(self._x_abs_max, abs_max)
+            self.nsamples += batch
+            if self._omni_x_chunks is not None:
+                # 低秩 X 形式：channel-major [in, batch] fp16 CPU，量化期 cat 成 [in, n]
+                self._omni_x_chunks.append(inp.detach().to(dtype=torch.float16, device="cpu"))
+            self.H = None  # Hessian intentionally unused in rtn mode
+            return
+        super().add_batch(inp, out)
+
+    def preproc(self) -> None:
+        if self.rtn:
+            self.preproc_done = True
+            return
+        super().preproc()
+
+    def _rtn_quantize(self, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """E8 expert RTN path: plain round-to-nearest, no Hessian compensation.
+
+        Uses the same static per-group scale computation and the same packing
+        conventions as the GPTQ path, so packed output tensors are
+        format-identical to GPTQ expert quantization (only values differ).
+        """
+        _ = kwargs
+        w = self.layer.weight.data.float().clone().to(self.dev)
+        if self.ssz:
+            logger.info(
+                f"[GPTQ] ssz scale refinement enabled (step={self.ssz_step}) "
+                f"for expert {getattr(self.layer, '_expert_idx', '?')}"
+            )
+
+        if self.groupsize != -1:
+            if not self.static_groups:
+                logger.warning("[GPTQ] rtn mode ignores static_groups=False; using static groups")
+            if self.ssz:
+                logger.warning(
+                    "[GPTQ] ssz scale refinement applies to per-channel "
+                    "(groupsize=-1) only; skipping for grouped path"
+                )
+            if self.omni_steps > 0:
+                logger.warning(
+                    "[GPTQ] omni refine applies to per-channel "
+                    "(groupsize=-1) only; skipping for grouped path"
+                )
+            for i in range(0, self.columns, self.groupsize):
+                scale, zero = compute_scales_with_zero(
+                    w[:, i : i + self.groupsize], bits=self.wbits, sym=self.sym
+                )
+                self.scales.append(scale)
+                self.zeros.append(zero)
+        else:
+            s, z = compute_scales_with_zero(
+                w, bits=self.wbits, sym=self.sym
+            )
+            if self.ssz:
+                from ..ssz import ssz_calculate_scale
+
+                s = ssz_calculate_scale(w, s, bits=self.wbits, step=self.ssz_step)
+            if self.clip_cfg:
+                from ..ssz import clip_search_scale
+
+                s = clip_search_scale(
+                    w,
+                    s,
+                    bits=self.wbits,
+                    lo=float(self.clip_cfg.get("lo", 0.65)),
+                    hi=float(self.clip_cfg.get("hi", 1.0)),
+                    steps=int(self.clip_cfg.get("steps", 20)),
+                    with_ssz=bool(self.clip_cfg.get("with_ssz", False)),
+                    ssz_step=self.ssz_step,
+                )
+            if self.omni_steps > 0:
+                if not self._omni_x_chunks:
+                    logger.warning(
+                        "[GPTQ] omni refine requested but no expert activations captured; "
+                        "keeping clip+SSZ scale"
+                    )
+                else:
+                    from ..ssz import omni_refine_scale
+
+                    x_cm = torch.cat(self._omni_x_chunks, dim=1).to(self.dev)
+                    s = omni_refine_scale(
+                        w,
+                        s,
+                        x_cm,
+                        bits=self.wbits,
+                        steps=self.omni_steps,
+                        lr=self.omni_lr,
+                    )
+            self.scale, self.zero = s, z
+
+        self._omni_x_chunks = None  # freed after per-channel omni consumption
+        q = torch.zeros_like(w)
+        if self.groupsize != -1:
+            for i1 in range(0, self.columns, self.groupsize):
+                i2 = min(i1 + self.groupsize, self.columns)
+                g = i1 // self.groupsize
+                q[:, i1:i2] = quantize_with_scale_zero(
+                    w[:, i1:i2], self.scales[g], self.zeros[g], bits=self.wbits
+                )
+            g_idx = (torch.arange(self.columns, device=self.dev) // self.groupsize).to(
+                torch.int32
+            )
+            final_scale = torch.cat(self.scales, dim=1)
+            final_zero = torch.cat(self.zeros, dim=1)
+        else:
+            q = quantize_with_scale_zero(w, self.scale, self.zero, bits=self.wbits)
+            g_idx = torch.zeros(self.columns, dtype=torch.int32, device=self.dev)
+            final_scale = self.scale
+            final_zero = self.zero
+
+        w_orig = self.layer.weight.data.float().to(self.dev)
+        self.layer.weight.data = q.reshape(self.layer.weight.shape).to(
+            self.layer.weight.data.dtype
+        )
+
+        avg_loss = float(torch.mean((q - w_orig) ** 2).item())
+        norm_loss = float(torch.norm(q - w_orig).item())
+        self.last_metrics = {
+            "rows": self.rows,
+            "columns": self.columns,
+            "avg_loss": avg_loss,
+            "norm_loss": norm_loss,
+            "nsamples": float(self.nsamples),
+            "fallback": None,
+        }
+
+        self.postproc()
+        self.free()
+        return final_scale.cpu(), final_zero.cpu(), g_idx.cpu()
+
     def fasterquant(self, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        if self.rtn:
+            return self._rtn_quantize(**kwargs)
         _ = kwargs
         w_orig = self.layer.weight.data.float().clone().to(self.dev)
         w = self.layer.weight.data.clone().float().to(self.dev)
@@ -528,13 +862,17 @@ class GPTQModule(BaseHessianModule):
             losses[:, i1:i2] = losses1 / 2
             w[:, i2:] -= err1.matmul(hinv[i1:i2, i2:])
 
+        # g_idx must live on the compute device (self.dev): expert slice weights are
+        # offloaded to CPU after statistics collection (BaseHessianAlgorithm
+        # _collect_statistics), so self.layer.weight.device may be CPU while
+        # perm/invperm/q stay on self.dev. Mixing them breaks g_idx[invperm] on GPU.
         if self.groupsize == -1:
-            g_idx = torch.zeros(self.columns, dtype=torch.int32, device=self.layer.weight.device)
+            g_idx = torch.zeros(self.columns, dtype=torch.int32, device=self.dev)
         else:
             if self.static_groups:
                 g_idx = (perm // self.groupsize).to(torch.int32)
             else:
-                g_idx = (torch.arange(self.columns, device=self.layer.weight.device) // self.groupsize).to(
+                g_idx = (torch.arange(self.columns, device=self.dev) // self.groupsize).to(
                     torch.int32
                 )
 
@@ -584,6 +922,7 @@ class GPTQQuantLinear(nn.Module):
         bias: bool,
         weight_dtype: torch.dtype,
         backend: str,
+        act_bits: int = 16,
     ):
         super().__init__()
         if bits not in [2, 3, 4, 8]:
@@ -592,30 +931,47 @@ class GPTQQuantLinear(nn.Module):
         self.infeatures = int(infeatures)
         self.outfeatures = int(outfeatures)
         self.bits = int(bits)
+        self.act_bits = int(act_bits)
         self.group_size = self.infeatures if int(group_size) == -1 else int(group_size)
+        self.scale_bias = None
         self.maxq = 2**self.bits - 1
         self._is_ascend_format = backend == "npu"
 
         if self._is_ascend_format:
-            if self.bits != 4:
-                raise ValueError("Ascend backend only supports 4-bit GPTQ packing.")
-            if self.infeatures % 8 != 0:
-                raise ValueError(
-                    f"Ascend packing requires infeatures divisible by 8, got {self.infeatures}"
+            if self.bits not in [4, 8]:
+                raise ValueError("Ascend backend only supports 4/8-bit GPTQ packing.")
+            if self.bits == 8:
+                num_groups = math.ceil(self.infeatures / self.group_size)
+                self.register_buffer(
+                    "weight",
+                    torch.zeros((self.outfeatures, self.infeatures), dtype=torch.int8),
                 )
-            num_groups = math.ceil(self.infeatures / self.group_size)
-            self.register_buffer(
-                "weight",
-                torch.zeros((self.outfeatures, self.infeatures // 8), dtype=torch.int32),
-            )
-            self.register_buffer(
-                "weight_scale",
-                torch.zeros((self.outfeatures, num_groups), dtype=torch.bfloat16),
-            )
-            self.register_buffer(
-                "weight_offset",
-                torch.zeros((self.outfeatures, num_groups), dtype=torch.bfloat16),
-            )
+                self.register_buffer(
+                    "weight_scale",
+                    torch.zeros((self.outfeatures, num_groups), dtype=torch.float32),
+                )
+                self.register_buffer(
+                    "weight_offset",
+                    torch.zeros((self.outfeatures, num_groups), dtype=torch.float32),
+                )
+            else:
+                if self.infeatures % 8 != 0:
+                    raise ValueError(
+                        f"Ascend packing requires infeatures divisible by 8, got {self.infeatures}"
+                    )
+                num_groups = math.ceil(self.infeatures / self.group_size)
+                self.register_buffer(
+                    "weight",
+                    torch.zeros((self.outfeatures, self.infeatures // 8), dtype=torch.int32),
+                )
+                self.register_buffer(
+                    "weight_scale",
+                    torch.zeros((self.outfeatures, num_groups), dtype=torch.bfloat16),
+                )
+                self.register_buffer(
+                    "weight_offset",
+                    torch.zeros((self.outfeatures, num_groups), dtype=torch.bfloat16),
+                )
         else:
             self.register_buffer(
                 "qweight",
@@ -651,6 +1007,7 @@ class GPTQQuantLinear(nn.Module):
         scales: torch.Tensor,
         zeros: torch.Tensor,
         g_idx: Optional[torch.Tensor] = None,
+        module_name: Optional[str] = None,
     ) -> None:
         weight = linear.weight.data.clone()
         outfeatures, infeatures = weight.shape
@@ -663,6 +1020,58 @@ class GPTQQuantLinear(nn.Module):
         signed_offset = 2 ** (self.bits - 1)
         quant = torch.round((weight + current_scale_zeros) / current_scales) - signed_offset
         quant = quant.clamp(-signed_offset, signed_offset - 1).to(torch.int8)
+
+        if self.bits == 8:
+            self.weight = quant.contiguous().cpu()
+            self.weight_scale = scales.to(torch.float32).cpu()
+            self.weight_offset = torch.zeros_like(scales, dtype=torch.float32).cpu()
+            self.scale_bias = None
+            if linear.bias is not None and self.bias is not None:
+                self.bias = linear.bias.clone().cpu().to(dtype=self.bias.dtype)
+            return
+
+        if self.bits == 4 and self.act_bits == 8:
+            # W4A8 row-wise interleave packing: pairs of output rows share one int8.
+            # even output row -> low nibble, odd output row -> high nibble (co-worker
+            # artifact: int8 [out//2, in] + weight_scale float32 [out, 1]).
+            if outfeatures % 2 != 0:
+                raise ValueError(
+                    f"W4A8 row-wise packing requires even outfeatures, got {outfeatures}"
+                )
+            # quant 已是二进制补码 [-8,7]。W4A8 kernel 期望补码 nibble（nib = q & 0xF），
+            # 不能像 W4A16 那样 + signed_offset 偏置编码（写(+8)/读(-8) 在 W4A16 是对称的，
+            # 但 W4A8 kernel 不解 offset，直接按补码解码）。见 W4A8_修改总结.md §10.9。
+            q_unsigned = quant.to(torch.uint8) & 0x0F
+            packed_u8 = torch.zeros((outfeatures // 2, infeatures), dtype=torch.uint8, device=device)
+            packed_u8 |= q_unsigned[0::2]
+            packed_u8 |= (q_unsigned[1::2] << 4).to(torch.uint8)
+            self.weight = packed_u8.to(torch.int8).contiguous().cpu()
+            self.weight_scale = scales.to(torch.float32).cpu()
+            self.weight_offset = torch.zeros_like(scales, dtype=torch.float32).cpu()
+            # AscendV1 W4A8_DYNAMIC：kernel 无条件把 weight_assist_matrix(scale_bias)
+            # Add 进 mm 累加器，补偿补码 nibble 的 -8 偏移，故 sb = 8 * Σ(q_tc * s)。
+            # gate/up（列并行）-> [out,1]；down（行并行）-> [out,16]（16 为协议固定
+            # 常数、TP 无关，见 §10.9b）。投影类型按 tensor 名判定，与 modelslim
+            # process_scale 一致（见 §10.9c）。
+            q_scaled = quant.to(torch.float32) * current_scales  # [out, in]
+            is_row_parallel = module_name is not None and any(
+                tok in module_name for tok in ("down_proj", "o_proj")
+            )
+            if is_row_parallel:
+                if infeatures % 16 != 0:
+                    raise ValueError(
+                        f"W4A8 down_proj scale_bias requires infeatures divisible by 16, "
+                        f"got {infeatures}"
+                    )
+                chunk = infeatures // 16
+                scale_bias = 8.0 * q_scaled.reshape(outfeatures, 16, chunk).sum(dim=-1)
+            else:
+                scale_bias = 8.0 * q_scaled.sum(dim=1, keepdim=True)
+            self.scale_bias = scale_bias.contiguous().cpu()
+            if linear.bias is not None and self.bias is not None:
+                self.bias = linear.bias.clone().cpu().to(dtype=self.bias.dtype)
+            return
+
         quant_unsigned = (quant + signed_offset).to(torch.uint8)
 
         packed = torch.zeros((outfeatures, infeatures // 8), dtype=torch.int32, device=device)
@@ -673,6 +1082,7 @@ class GPTQQuantLinear(nn.Module):
         self.weight = packed.contiguous().cpu()
         self.weight_scale = scales.to(torch.bfloat16).cpu()
         self.weight_offset = torch.zeros_like(zeros, dtype=torch.bfloat16).cpu()
+        self.scale_bias = None
         if linear.bias is not None and self.bias is not None:
             self.bias = linear.bias.clone().cpu().to(dtype=self.bias.dtype)
 
@@ -774,9 +1184,10 @@ class GPTQQuantLinear(nn.Module):
         scales: torch.Tensor,
         zeros: torch.Tensor,
         g_idx: Optional[torch.Tensor] = None,
+        module_name: Optional[str] = None,
     ) -> None:
         if self._is_ascend_format:
-            self._pack_ascend(linear, scales, zeros, g_idx)
+            self._pack_ascend(linear, scales, zeros, g_idx, module_name)
         else:
             self._pack_gptq(linear, scales, zeros, g_idx)
 
@@ -804,11 +1215,18 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
         percdamp: float = 0.01,
         preproc_hessian: bool = True,
         fake_quant: bool = False,
+        act_bits: int = 16,
+        layer_routing: Optional[List[Dict]] = None,
         max_calib_samples: int = 128,
         save_backend: Optional[str] = None,
         expert_chunk_size: int = 1,
         quantize_mtp: bool = False,
         save_mtp_debug: bool = False,
+        scale_search: Optional[Dict] = None,
+        smooth_quant: Optional[Dict] = None,
+        expert_mode: Optional[str] = None,
+        ssz_step: int = 10,
+        expert_clip_search: Optional[Dict] = None,
         **kwargs,
     ):
         if w_bits is not None:
@@ -826,18 +1244,795 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
         self.preproc_hessian = bool(preproc_hessian)
         self.expert_chunk_size = max(int(expert_chunk_size), 1)
         self.fake_quant = bool(fake_quant)
+        self.act_bits = int(act_bits)
+        self.layer_routing = list(layer_routing) if layer_routing else None
         self._save_backend = save_backend
+        self.scale_search_cfg = scale_search
+        # SmoothQuant (norm-linear) preprocessing: fold s = |X|^α / |W|^(1-α)
+        # into norm gain (÷s) + consumer linear weights (×s on input columns).
+        # Matches msmodelslim flex_smooth_quant NormLinearSubgraph semantics
+        # (per-input-channel scale, single s per norm across all targets).
+        self.smooth_quant_cfg = dict(smooth_quant) if smooth_quant else None
+        self._smooth_norm_stats: Dict[str, list] = {}
+        self._smooth_norm_act: Dict[str, list] = {}
+        # Layer-1.5: producer->consumer subgraph SQ (up_down / linear_linear / ov).
+        # key=f"{layer_name}.{consumer_path}" -> (stype, sub_cfg, acc_list)
+        self._smooth_subgraph_stats: Dict[str, tuple] = {}
+        # FlexSmooth alpha/beta search inputs: per-subgraph activation samples
+        # (bounded token budget), used by alpha_beta_search to pick (α, β).
+        self._smooth_subgraph_act: Dict[str, list] = {}
+        # E8: expert-module quantization mode. None -> per-expert GPTQ (default);
+        # "rtn" -> skip Hessian error compensation for MoE expert modules, plain
+        # RTN quantization on the same scale/pack path (modelslim "AWQ + no GPTQ"
+        # structural counterpart). Dense modules are unaffected.
+        # "ssz" -> rtn base + SSZ per-channel scale refinement (iterative LSQ,
+        # ref: msmodelslim core/quantizer/impl/ssz.py; modelslim W4A8 experts).
+        if expert_mode is None:
+            self.expert_mode = None
+        else:
+            expert_mode = str(expert_mode).lower()
+            if expert_mode not in ("rtn", "ssz"):
+                raise ValueError(
+                    f"[GPTQ] unsupported expert_mode: {expert_mode!r} "
+                    f"(expected None, 'rtn' or 'ssz')"
+                )
+            self.expert_mode = expert_mode
+        # Both rtn and ssz skip expert Hessian; ssz additionally refines the
+        # per-channel scale (SSZ) before quantization.
+        self._expert_rtn = self.expert_mode in ("rtn", "ssz")
+        self._expert_ssz = self.expert_mode == "ssz"
+        self.ssz_step = int(ssz_step)
+        # Opt-in per-channel clip-search on the expert (W4) scale (default off).
+        # Algorithm + rationale: ssz.clip_search_scale.
+        self._clip_cfg = dict(expert_clip_search) if expert_clip_search else None
 
     @property
     def _ascend_quant_type(self) -> str:
-        return "FLOAT" if self.fake_quant else f"W{self.wbits}A16"
+        if self.fake_quant:
+            return "FLOAT"
+        if self.act_bits == 8:
+            return f"W{self.wbits}A8_DYNAMIC"
+        return f"W{self.wbits}A16"
+
+    def _resolve_layer_wbits(self, module_rel_name: str) -> int:
+        """Resolve per-layer weight bits via layer_routing glob patterns.
+
+        Callers pass two name forms:
+          - full tensor/module paths:  "model.layers.9.self_attn.q_a_proj"
+          - layer-relative names:      "self_attn.q_a_proj"
+        Patterns are matched against both forms so that handler creation
+        (relative names) and metadata annotation (full names) stay consistent.
+        """
+        if not self.layer_routing:
+            return self.wbits
+        candidates = (module_rel_name, f"*.{module_rel_name}")
+        for entry in self.layer_routing:
+            patterns = entry.get("patterns") or []
+            if any(
+                fnmatch.fnmatch(candidate, pattern)
+                for candidate in candidates
+                for pattern in patterns
+            ):
+                return int(entry.get("wbits", self.wbits))
+        return self.wbits
+
+    @staticmethod
+    def _strip_tensor_suffix(name: str) -> str:
+        for suffix in (".weight_scale", ".weight_offset", ".scale_bias", ".weight", ".bias"):
+            if name.endswith(suffix):
+                return name[: -len(suffix)]
+        return name
+
+    def _tensor_quant_type(self, name: str) -> str:
+        if self.target_backend != "npu":
+            return self._quantized_type_label
+        if self.fake_quant:
+            return "FLOAT"
+        wbits = self._resolve_layer_wbits(self._strip_tensor_suffix(name))
+        if self.act_bits == 8:
+            return f"W{wbits}A8_DYNAMIC"
+        return f"W{wbits}A16"
+
+    def _finalize_chunk_metadata(self, chunk, quantized_tensor_names: set[str]) -> None:
+        """Per-tensor type annotation for mixed (W4A8 + W8A8) outputs."""
+        tensor_types = {name: "FLOAT" for name in chunk.all_tensors().keys()}
+        for name in quantized_tensor_names:
+            if name in tensor_types:
+                tensor_types[name] = self._tensor_quant_type(name)
+        chunk.metadata["tensor_types"] = tensor_types
 
     def _log_start_params(self) -> None:
         logger.info(
             f"[{self._TAG}] start: "
             f"wbits={self.wbits}, groupsize={self.groupsize}, "
-            f"actorder={self.actorder}, percdamp={self.percdamp}"
+            f"actorder={self.actorder}, percdamp={self.percdamp}, "
+            f"act_bits={self.act_bits}"
         )
+        if self.scale_search_cfg:
+            logger.info(
+                f"[{self._TAG}] scale_search enabled: {self.scale_search_cfg}"
+            )
+        if self.smooth_quant_cfg:
+            logger.info(f"[{self._TAG}] smooth_quant enabled: {self.smooth_quant_cfg}")
+        if self.expert_mode:
+            logger.info(
+                f"[{self._TAG}] expert_mode={self.expert_mode}: MoE expert modules "
+                f"quantized with {self.expert_mode.upper()} (no Hessian compensation); "
+                f"dense modules unchanged"
+            )
+            if self._expert_ssz:
+                logger.info(
+                    f"[{self._TAG}] ssz scale refinement step={self.ssz_step} "
+                    f"(iterative LSQ per-channel scale, ref: msmodelslim ssz.py)"
+                )
+
+    def _apply_scale_search(self, layer, handlers, chunk) -> None:
+        """Apply AWQ scale search to MoE expert handlers before GPTQ quantization.
+
+        For each expert handler, computes per-input-channel activation abs-mean
+        from calibration statistics, grid-searches the optimal AWQ scale s, and
+        replaces the 3D parameter with the adjusted weight: w_adjusted = RTN(w*s)/s.
+
+        This is a float weight with improved quantization properties; GPTQ
+        fasterquant then quantizes it normally. No post-quantize "divide by s"
+        step is needed because s is folded into w_adjusted's values.
+
+        SmoothQuant (smooth_quant) preprocessing runs AFTER AWQ, matching
+        modelslim's processor order (flex_awq_ssz -> flex_smooth_quant).
+        """
+        if not self.scale_search_cfg and not self.smooth_quant_cfg:
+            return
+
+        moe_cfg = (self.scale_search_cfg or {}).get("moe")
+        method = (moe_cfg or {}).get("method", "awq")
+        if moe_cfg and method == "updown_awq":
+            self._apply_updown_awq(layer, handlers, moe_cfg)
+        elif moe_cfg and method == "awq":
+            nbits = int(moe_cfg.get("nbits", self.wbits))
+            grid = int(moe_cfg.get("grid", 20))
+            search_stat = str(moe_cfg.get("search_stat", "mean")).lower()
+
+            from ..scale_search import awq_search, awq_apply
+
+            import time as _time
+            t_search = 0.0
+            n_search = 0
+
+            for handler in handlers.values():
+                is_batched = getattr(handler, "_is_batched_expert", False)
+                is_expert = (
+                    is_batched
+                    or getattr(getattr(handler, "layer", None), "_is_expert_slice", False)
+                )
+                if not is_expert:
+                    continue
+
+                x_abs_mean = getattr(handler, "x_abs_mean", None)
+                if x_abs_mean is None:
+                    continue
+
+                if is_batched:
+                    xax = (
+                        getattr(handler, "x_abs_max", None)
+                        if search_stat == "max"
+                        else None
+                    )
+                    for local_e in range(handler._CH):
+                        sl = handler._slice_linears[local_e]
+                        w3d = sl._weight_3d
+                        e = sl._expert_idx
+                        w = w3d.data[e].float()
+                        xm = x_abs_mean[local_e].to(w.device)
+                        xm_search = (
+                            xax[local_e].to(w.device) if xax is not None else None
+                        )
+                        _t0 = _time.perf_counter()
+                        s = awq_search(w, xm, nbits=nbits, grid=grid, x_search=xm_search)
+                        w_adjusted = awq_apply(w, s, nbits=nbits)
+                        t_search += _time.perf_counter() - _t0
+                        n_search += 1
+                        w3d.data[e].copy_(w_adjusted.to(w.dtype))
+                        # Update the slice linear's weight view to the new data
+                        sl.weight = torch.nn.Parameter(
+                            w3d.data[e], requires_grad=False
+                        )
+                else:
+                    sl = handler.layer
+                    w3d = sl._weight_3d
+                    e = sl._expert_idx
+                    w = w3d.data[e].float()
+                    xm_search = None
+                    if search_stat == "max":
+                        xax = getattr(handler, "x_abs_max", None)
+                        xm_search = xax.to(w.device) if xax is not None else None
+                    _t0 = _time.perf_counter()
+                    s = awq_search(
+                        w,
+                        x_abs_mean.to(w.device),
+                        nbits=nbits,
+                        grid=grid,
+                        x_search=xm_search,
+                    )
+                    w_adjusted = awq_apply(w, s, nbits=nbits)
+                    t_search += _time.perf_counter() - _t0
+                    n_search += 1
+                    w3d.data[e].copy_(w_adjusted.to(w.dtype))
+                    sl.weight = torch.nn.Parameter(
+                        w3d.data[e], requires_grad=False
+                    )
+
+            if n_search:
+                logger.info(
+                    f"[{self._TAG}] AWQ scale_search: {layer.name}: {n_search} experts, "
+                    f"{t_search:.2f}s total, {t_search / n_search * 1000:.1f}ms/expert"
+                )
+
+        if self.smooth_quant_cfg:
+            self._apply_smooth_quant(layer, chunk)
+
+    def _apply_updown_awq(self, layer, handlers, moe_cfg) -> None:
+        """up-down middle-channel AWQ (modelslim flex_awq_ssz UpDown subgraph).
+
+        Scale s is searched per middle channel from the DOWN projection's input
+        activation abs-mean (= swiglu output, i.e. the middle activation — the
+        down handler's x_abs_mean already IS this statistic). Then folded as a
+        balanced scale (kept scaled, matching modelslim UpDownSubgraphFusion):
+          - down:     W_dn <- W_dn * s_col          (input-column scale, kept)
+          - gate_up:  up half rows [I, 2I) <- W_gu[I:2I] * (1/s)
+        s cancels in the overall computation (down x s · up x 1/s) and the normal
+        W4 quantization acts on the scaled W_dn (the AWQ benefit). The gate half
+        (rows [0, I)) is left untouched (swiglu nonlinearity).
+
+        Ref: msmodelslim processor/anti_outlier/flex_smooth/api.py::
+             flex_awq_ssz_impl_up_down + common/subgraph_fusion.py::UpDownSubgraphFusion.
+        """
+        import time as _time
+
+        from ..scale_search import awq_apply_scaled, awq_search
+
+        nbits = int(moe_cfg.get("nbits", self.wbits))
+        grid = int(moe_cfg.get("grid", 20))
+        # AWQ alpha-search statistic: modelslim flex_awq_ssz searches alpha with
+        # max|act|^alpha and applies the final scale with mean|act|^alpha
+        # (processor/anti_outlier/flex_smooth/api.py::flex_awq_ssz_impl_up_down
+        # -> search_scale/transform). "mean" keeps the legacy mean/mean behavior.
+        search_stat = str(moe_cfg.get("search_stat", "mean")).lower()
+        if search_stat not in ("mean", "max"):
+            raise ValueError(
+                f"scale_search.moe.search_stat must be 'mean' or 'max', got {search_stat!r}"
+            )
+
+        # Per-expert context: (experts_path, expert_idx) -> down w3d + middle mean
+        experts_ctx: Dict[tuple, Dict] = {}
+        n_skip = 0
+        for handler in handlers.values():
+            is_batched = getattr(handler, "_is_batched_expert", False)
+            if not (
+                is_batched
+                or getattr(getattr(handler, "layer", None), "_is_expert_slice", False)
+            ):
+                continue
+            # _proj_type: batched 在 handler 上；per-expert 在 handler.layer（slice linear）上
+            proj_type = (
+                handler._proj_type if is_batched
+                else getattr(handler.layer, "_proj_type", None)
+            )
+            if proj_type != "down_proj":
+                continue
+            # 未在校准中被路由到的专家 x_abs_mean 为 None（scale search 统计缺失）
+            # → 跳过（该专家不做 AWQ，保持原权重），与纯 "awq" 分支的 None 处理一致。
+            # 缺此保护会崩掉整个量化（GLM layer 57 实测，2026-09-12）。
+            if is_batched:
+                xam = handler.x_abs_mean
+                if xam is None:
+                    n_skip += 1
+                    continue
+                xax = getattr(handler, "x_abs_max", None)
+                for local_idx in range(handler._CH):
+                    e = handler._expert_start_idx + local_idx
+                    ctx = experts_ctx.setdefault(
+                        (handler._experts_module_path, e), {}
+                    )
+                    ctx["down_w3d"] = handler._slice_linears[0]._weight_3d
+                    ctx["mid_mean"] = xam[local_idx].cpu() / 1.0
+                    if xax is not None:
+                        ctx["mid_max"] = xax[local_idx].cpu()
+            else:
+                xam = handler.x_abs_mean
+                if xam is None:
+                    n_skip += 1
+                    continue
+                sl = handler.layer
+                ctx = experts_ctx.setdefault(
+                    (sl._experts_module_path, sl._expert_idx), {}
+                )
+                ctx["down_w3d"] = sl._weight_3d
+                ctx["mid_mean"] = xam.cpu() / 1.0
+                xax = getattr(handler, "x_abs_max", None)
+                if xax is not None:
+                    ctx["mid_max"] = xax.cpu()
+
+        if not experts_ctx:
+            return
+
+        # Resolve gate_up 3D per experts_module path (fused gate_up_proj)
+        gate_up_by_path: Dict[str, nn.Parameter] = {}
+        for handler in handlers.values():
+            is_batched = getattr(handler, "_is_batched_expert", False)
+            if not (
+                is_batched
+                or getattr(getattr(handler, "layer", None), "_is_expert_slice", False)
+            ):
+                continue
+            proj_type = (
+                handler._proj_type if is_batched
+                else getattr(handler.layer, "_proj_type", None)
+            )
+            if proj_type != "gate_up_proj":
+                continue
+            if getattr(handler, "_is_batched_expert", False):
+                gate_up_by_path[handler._experts_module_path] = (
+                    handler._slice_linears[0]._weight_3d
+                )
+            else:
+                sl = handler.layer
+                gate_up_by_path[sl._experts_module_path] = sl._weight_3d
+
+        t_search = 0.0
+        n_search = 0
+        for (experts_path, e), ctx in experts_ctx.items():
+            down_w3d = ctx["down_w3d"]
+            mid = ctx["mid_mean"]
+            mid_search = ctx.get("mid_max") if search_stat == "max" else None
+            w = down_w3d.data[e].float()
+            _t0 = _time.perf_counter()
+            s = awq_search(w, mid, nbits=nbits, grid=grid, x_search=mid_search)
+            w_adjusted = awq_apply_scaled(w, s)  # w*s, columns (scale-only, kept scaled)
+            t_search += _time.perf_counter() - _t0
+            n_search += 1
+            down_w3d.data[e].copy_(w_adjusted.to(down_w3d.dtype))
+
+            gu_w3d = gate_up_by_path.get(experts_path)
+            if gu_w3d is not None:
+                I = gu_w3d.shape[1] // 2
+                inv_s = (1.0 / s).to(gu_w3d.dtype).view(-1, 1)
+                gu = gu_w3d.data[e].float()
+                gu[I:] = gu[I:] * inv_s
+                gu_w3d.data[e].copy_(gu.to(gu_w3d.dtype))
+            else:
+                logger.warning(
+                    f"[{self._TAG}] updown_awq: no fused gate_up_proj for "
+                    f"experts_module {experts_path}, expert {e} (up-half fold skipped)"
+                )
+
+        if n_search or n_skip:
+            _skip = f" | skipped {n_skip} un-routed (no x_abs_mean)" if n_skip else ""
+            _per = (t_search / n_search * 1000) if n_search else 0.0
+            logger.info(
+                f"[{self._TAG}] updown_awq: {layer.name}: {n_search} experts, "
+                f"{t_search:.2f}s total, {_per:.1f}ms/expert{_skip}"
+            )
+
+    # ---------------- SmoothQuant (norm-linear) ----------------
+    #
+    # Ref: msmodelslim processor/anti_outlier/flex_smooth/api.py::
+    #      flex_smooth_impl_norm_linear + common/subgraph_fusion.py::
+    #      NormLinearSubgraphFusion, and model/glm_5/quarot.py::get_ln_fuse_map.
+    #
+    # Scale s = |X|^α / |W|^(1-α) per input channel (α default 0.5, no search):
+    #   - w_scale: per-input-channel abs-max across ALL target linears of the
+    #     same norm (stacked, then max) — modelslim compute_multi_weight_scale.
+    #   - x_scale: per-channel abs-max of the norm OUTPUT (collected via hook).
+    #   - fold: norm gain γ ← γ/s ; every target linear weight cols ← ×s.
+    # The net function is identical; quantization happens on the smoothed W*s.
+    #
+    # Default scope (GLM-5.2, matching best_practice flex_smooth_quant
+    # "self_attn" + "input_layernorm"; post_attention_layernorm excluded):
+    #   input_layernorm -> q_a_proj, kv_a_proj_with_mqa
+    #   self_attn.q_a_layernorm -> self_attn.q_b_proj
+    #   self_attn.kv_a_layernorm -> self_attn.kv_b_proj
+
+    @staticmethod
+    def _try_get_child(layer, path):
+        """_get_child_module that tolerates missing modules (returns None)."""
+        try:
+            return _get_child_module(layer, path)
+        except AttributeError:
+            return None
+
+    DEFAULT_SMOOTH_NORM_TARGETS = [
+        {"norm": "input_layernorm",
+         "targets": ["self_attn.q_a_proj", "self_attn.kv_a_proj_with_mqa"]},
+        {"norm": "self_attn.q_a_layernorm", "targets": ["self_attn.q_b_proj"]},
+        {"norm": "self_attn.kv_a_layernorm", "targets": ["self_attn.kv_b_proj"]},
+    ]
+
+    def _smooth_norm_targets(self) -> list:
+        if not self.smooth_quant_cfg:
+            return []
+        # Explicit "targets" key (even empty) overrides the default; key-absent
+        # falls back to DEFAULT so existing recipes keep their norm-linear SQ.
+        if "targets" in self.smooth_quant_cfg:
+            return self.smooth_quant_cfg["targets"]
+        return list(self.DEFAULT_SMOOTH_NORM_TARGETS)
+
+    def _smooth_subgraphs(self) -> list:
+        """Layer-1.5 producer->consumer SQ subgraphs (opt-in via smooth_quant.subgraphs).
+
+        Each entry: {type: up_down|linear_linear|ov, <producer key>, <consumer key>}.
+        Keys:
+          up_down:       producer=up, consumer=down   (gate untouched; routed experts use updown_awq)
+          linear_linear: producer=l1, consumer=l2      (y=l2(l1(x)))
+          ov:            producer=v, consumer=o        (MLA value->output)
+        """
+        if not self.smooth_quant_cfg:
+            return []
+        return self.smooth_quant_cfg.get("subgraphs", []) or []
+
+    def _collect_statistics(self, layer_module, handlers, *, layer_name, chunk_index):
+        """收集 SmoothQuant norm 输出 per-channel abs-max（叠加到父类统计收集）。"""
+        if not self.smooth_quant_cfg:
+            return super()._collect_statistics(
+                layer_module, handlers, layer_name=layer_name, chunk_index=chunk_index
+            )
+        self._smooth_norm_stats.clear()
+        self._smooth_norm_act.clear()
+        hooks = []
+        for entry in self._smooth_norm_targets():
+            norm_module = self._try_get_child(layer_module, entry["norm"])
+            if norm_module is None or not hasattr(norm_module, "weight"):
+                continue
+            acc = [None]  # mutable holder: [hidden] running max, lazily created
+            act_holder: list = []
+            self._smooth_norm_stats[f"{layer_name}.{entry['norm']}"] = acc
+            self._smooth_norm_act[f"{layer_name}.{entry['norm']}"] = act_holder
+
+            def _norm_hook(module, inp, out, _acc=acc, _hold=act_holder):
+                self._smooth_collect(out, _acc)
+                self._smooth_collect_act(out, _hold)
+                return None  # ★ 必须返回 None：forward_hook 返回非 None 会替换模块输出
+
+            hooks.append(norm_module.register_forward_hook(_norm_hook))
+        # Layer-1.5 subgraph intermediate capture: pre-hook on each consumer module,
+        # recording per-channel abs-max of its INPUT (= producer output / the
+        # intermediate activation being smoothed).
+        self._smooth_subgraph_stats.clear()
+        self._smooth_subgraph_act.clear()
+        for sub in self._smooth_subgraphs():
+            stype = sub.get("type")
+            if stype == "ov":
+                consumer_path = sub.get("o") or sub.get("consumer")
+            elif stype == "up_down":
+                consumer_path = sub.get("down") or sub.get("consumer")
+            elif stype == "linear_linear":
+                consumer_path = sub.get("l2") or sub.get("consumer")
+            else:
+                continue
+            if not consumer_path:
+                continue
+            consumer_mod = self._try_get_child(layer_module, consumer_path)
+            if consumer_mod is None or not hasattr(consumer_mod, "weight"):
+                continue
+            acc = [None]
+            key = f"{layer_name}.{consumer_path}"
+            act_holder: list = []
+            self._smooth_subgraph_stats[key] = (stype, sub, acc)
+            self._smooth_subgraph_act[key] = act_holder
+
+            def _pre_hook(module, args, _acc=acc, _hold=act_holder):
+                if args and isinstance(args[0], torch.Tensor):
+                    self._smooth_collect(args[0], _acc)
+                    self._smooth_collect_act(args[0], _hold)
+
+            hooks.append(consumer_mod.register_forward_pre_hook(_pre_hook))
+        try:
+            return super()._collect_statistics(
+                layer_module, handlers, layer_name=layer_name, chunk_index=chunk_index
+            )
+        finally:
+            for h in hooks:
+                h.remove()
+
+    @staticmethod
+    def _smooth_collect(out: torch.Tensor, acc: list) -> None:
+        """Running per-channel abs-max of a norm output into a [hidden] holder."""
+        t = out.float().abs()
+        while t.dim() > 1:
+            t = t.amax(dim=0)
+        if acc[0] is None:
+            acc[0] = torch.zeros_like(t)
+        acc[0].copy_(torch.maximum(acc[0].to(t.device), t).to(acc[0].device))
+
+    def _smooth_collect_act(self, out: torch.Tensor, holder: list) -> None:
+        """Collect up to ``act_sample_tokens`` activation rows for the α/β search.
+
+        Stored on CPU in bf16 (the searcher casts to float32). Total per subgraph
+        is bounded by the config's ``act_sample_tokens`` (default 512) so the
+        grid search stays cheap; the reference uses the full activations.
+        """
+        cap = int((self.smooth_quant_cfg or {}).get("act_sample_tokens", 512))
+        have = sum(int(t.shape[0]) for t in holder)
+        if have >= cap:
+            return
+        x = out.detach()
+        if x.dim() > 2:
+            x = x.reshape(-1, x.shape[-1])
+        n = min(int(x.shape[0]), cap - have)
+        if n <= 0:
+            return
+        holder.append(x[:n].to("cpu", dtype=torch.bfloat16))
+
+    def _check_scale_health(self, s: torch.Tensor, where: str) -> None:
+        """Warn when a SmoothQuant scale leaves the healthy range [1e-2, 1e2].
+
+        An extremely small s scales the consumer's weight columns to ~0 so the
+        int8 weight quant rounds them away (dead channels → garbage output); it
+        almost always indicates a broken activation statistic (e.g. the missing
+        ``abs`` in ``_smooth_collect``, fixed 2026-09-12).
+        """
+        n_small = int((s < 1e-2).sum())
+        n_large = int((s > 1e2).sum())
+        if n_small or n_large:
+            logger.warning(
+                f"[{self._TAG}] smooth_quant scale health {where}: "
+                f"{n_small} ch < 1e-2, {n_large} ch > 1e2 "
+                f"(min={float(s.min()):.3e}, max={float(s.max()):.3e}, n={s.numel()})"
+            )
+
+    def _flex_smooth_scale(self, act_key, x_scale, w_scale, search_weights,
+                           default_alpha: float, where: str):
+        """Layer-1.5 SQ scale: searched (alpha,beta) when enabled, else fixed alpha.
+
+        msmodelslim's flex_smooth_quant leaves alpha/beta unset in the production
+        recipe, so each subgraph runs ``FlexSmoothAlphaBetaSearcher`` (grid step
+        0.05: phase-1 searches alpha with beta=1-alpha, phase-2 searches beta).
+        Opt-in via ``smooth_quant.alpha_beta_search: true``.
+        """
+        from ..scale_search import smooth_scale, smooth_scale_ab
+
+        cfg = self.smooth_quant_cfg or {}
+        if cfg.get("alpha_beta_search"):
+            act = (self._smooth_subgraph_act.get(act_key)
+                   or self._smooth_norm_act.get(act_key))
+            if act:
+                from ..alpha_beta_search import FlexSmoothAlphaBetaSearcher
+
+                act_t = torch.cat(act, dim=0).float().cpu()
+                w_t = search_weights.detach().float().cpu()
+                searcher = FlexSmoothAlphaBetaSearcher(
+                    act_sym=True, search_step=float(cfg.get("search_step", 0.05))
+                )
+                a, b, mse = searcher.search_alpha_beta(act_t, w_t)
+                logger.info(
+                    f"[{self._TAG}] flex_smooth a/b search {where}: "
+                    f"alpha={a:.2f} beta={b:.2f} mse={mse:.6f} "
+                    f"(tokens={int(act_t.shape[0])})"
+                )
+                return smooth_scale_ab(x_scale, w_scale, a, b)
+            logger.warning(
+                f"[{self._TAG}] alpha_beta_search enabled but no act samples for "
+                f"{where}; fallback fixed alpha={default_alpha}"
+            )
+        return smooth_scale(x_scale, w_scale, default_alpha)
+
+    def _apply_smooth_quant(self, layer, chunk) -> None:
+        """SmoothQuant fold for norm-linear pairs (post AWQ, pre quantization).
+
+        Folds s into 2D linear weights (columns ×s) and the norm gain (÷s),
+        then syncs the (FLOAT pass-through) norm snapshot so the saver persists
+        the smoothed γ — matching w4a8c8's non-all-1 norm values (§1.6.2 #3).
+        """
+        from ..scale_search import compute_weight_scale, smooth_scale
+
+        alpha = float(self.smooth_quant_cfg.get("alpha", 0.5))
+        # 真实管线 layer 是 LayerInfo（chunk 数据类），模块需从运行时模型解析；
+        # 单测可能直接传 nn.Module，兼容两种。
+        if isinstance(layer, nn.Module):
+            layer_module = layer
+        else:
+            layer_module = _get_child_module(self._runtime_model, layer.name)
+        n_pairs = 0
+        for entry in self._smooth_norm_targets():
+            norm_path = entry["norm"]
+            norm_module = self._try_get_child(layer_module, norm_path)
+            if norm_module is None or not hasattr(norm_module, "weight"):
+                continue
+            acc = self._smooth_norm_stats.get(f"{layer.name}.{norm_path}")
+            if acc is None or acc[0] is None:
+                continue
+            x_max = acc[0]
+
+            target_weights = []
+            target_modules = []
+            for tname in entry["targets"]:
+                tmod = self._try_get_child(layer_module, tname)
+                if tmod is None or not hasattr(tmod, "weight"):
+                    continue
+                target_modules.append(tmod)
+                target_weights.append(tmod.weight.detach().float())
+            if not target_weights:
+                continue
+
+            w_max = torch.stack(
+                [compute_weight_scale(w) for w in target_weights]
+            ).amax(dim=0)  # per-input-channel max across all targets
+            s = self._flex_smooth_scale(
+                f"{layer.name}.{norm_path}", x_max, w_max,
+                torch.cat(target_weights, dim=0), alpha,
+                f"{layer.name}:{norm_path}",
+            )
+            self._check_scale_health(s, f"{layer.name}:{norm_path}")
+
+            for tmod in target_modules:
+                w = tmod.weight.detach().float()
+                tmod.weight.data.copy_(
+                    (w * s.to(w.device).view(1, -1)).to(tmod.weight.dtype)
+                )
+            gamma = norm_module.weight.detach().float()
+            norm_module.weight.data.copy_(
+                (gamma / s.to(gamma.device)).to(norm_module.weight.dtype)
+            )
+
+            # Sync FLOAT pass-through norm snapshot (chunk copy != in-memory module)
+            if chunk is not None:
+                snap_name = f"{layer.name}.{norm_path}.weight"
+                snap = chunk.get_tensor(snap_name)
+                if snap is not None:
+                    chunk.update_tensor(
+                        snap_name, norm_module.weight.detach().cpu()
+                    )
+            n_pairs += 1
+
+        # --- Layer-1.5 subgraph SQ folds (up_down / linear_linear / ov) ---
+        n_sub = self._apply_subgraph_sq(layer, layer_module, alpha, chunk)
+
+        if n_pairs or n_sub:
+            logger.info(
+                f"[{self._TAG}] smooth_quant: {layer.name}: {n_pairs} norm-linear + "
+                f"{n_sub} subgraph pairs folded (alpha={alpha})"
+            )
+
+    def _apply_subgraph_sq(self, layer, layer_module, alpha, chunk) -> int:
+        """Fold producer->consumer SQ subgraphs (Layer-1.5). Returns #folded.
+
+        Consumes the per-consumer intermediate abs-max captured in
+        ``_smooth_subgraph_stats`` (pre-hooks) + the consumer weight scale,
+        computes s = smooth_scale(x, w, alpha), then folds:
+          consumer.weight input-col  *= s
+          producer.weight  output-row *= 1/s
+        (ov additionally aligns the MLA v-channel head layout.)
+        """
+        from ..scale_search import compute_weight_scale, smooth_scale
+
+        n_sub = 0
+        for sub in self._smooth_subgraphs():
+            stype = sub.get("type")
+            if stype == "up_down":
+                prod_path = sub.get("up") or sub.get("producer")
+                cons_path = sub.get("down") or sub.get("consumer")
+            elif stype == "linear_linear":
+                prod_path = sub.get("l1") or sub.get("producer")
+                cons_path = sub.get("l2") or sub.get("consumer")
+            elif stype == "ov":
+                prod_path = sub.get("v") or sub.get("producer")
+                cons_path = sub.get("o") or sub.get("consumer")
+            else:
+                continue
+            if not prod_path or not cons_path:
+                continue
+            acc_entry = self._smooth_subgraph_stats.get(f"{layer.name}.{cons_path}")
+            if acc_entry is None:
+                continue
+            acc = acc_entry[2]
+            if acc is None or acc[0] is None:
+                logger.warning(
+                    f"[{self._TAG}] smooth_quant subgraph {stype}: no intermediate "
+                    f"stats for {layer.name}.{cons_path} (skip)"
+                )
+                continue
+            x_scale = acc[0].float()
+            cons_mod = self._try_get_child(layer_module, cons_path)
+            prod_mod = self._try_get_child(layer_module, prod_path)
+            if cons_mod is None or prod_mod is None:
+                continue
+            w_scale = compute_weight_scale(cons_mod.weight.detach())
+            if w_scale.numel() != x_scale.numel():
+                # ov producer/consumer channel mismatch is handled by the caller via
+                # head-dim reshape; for the clean cases dims must match.
+                if stype != "ov":
+                    logger.warning(
+                        f"[{self._TAG}] smooth_quant subgraph {stype}: dim mismatch "
+                        f"x={x_scale.numel()} w={w_scale.numel()} (skip)"
+                    )
+                    continue
+            s = self._flex_smooth_scale(
+                f"{layer.name}.{cons_path}", x_scale, w_scale,
+                cons_mod.weight.detach(), alpha, f"{layer.name}:{cons_path}",
+            )
+            self._check_scale_health(s, f"{layer.name}:{cons_path}")
+            if stype == "ov":
+                self._sq_fold_ov(layer_module, cons_mod, prod_mod, s,
+                                 sub.get("num_heads"), sub.get("kv_heads"),
+                                 prod_path, cons_path)
+            else:
+                self._sq_fold_pair(cons_mod, prod_mod, s)
+            # ★ Sync chunk snapshots for the FLOAT pass-through producer/consumer.
+            # e.g. kv_b_proj is FLOAT (model default skip); its in-memory fold must be
+            # written back to the chunk or the saved artifact keeps the ORIGINAL weight
+            # while o_proj (quantized) is folded → ov function broken → garbage output
+            # (found 2026-09-12). Quantized targets are harmlessly overwritten by packing.
+            # Mirrors the norm-linear fold's norm snapshot sync.
+            if chunk is not None:
+                for _p, _m in ((prod_path, prod_mod), (cons_path, cons_mod)):
+                    for _suf in ("weight", "bias"):
+                        _attr = getattr(_m, _suf, None)
+                        if _attr is None:
+                            continue
+                        _n = f"{layer.name}.{_p}.{_suf}"
+                        if chunk.get_tensor(_n) is not None:
+                            chunk.update_tensor(_n, _attr.detach().cpu())
+            n_sub += 1
+        return n_sub
+
+    @staticmethod
+    def _sq_fold_pair(cons_mod, prod_mod, s) -> None:
+        """SmoothQuant fold for a clean producer->consumer linear pair.
+
+        consumer.weight input-col *= s ; producer.weight output-row *= 1/s
+        (+ producer.bias *= 1/s if present). Net function preserved.
+        """
+        from ..scale_search import awq_apply_scaled
+        s_dev = s.to(cons_mod.weight.device)
+        cdtype = cons_mod.weight.dtype
+        pdtype = prod_mod.weight.dtype
+        cons_mod.weight.data.copy_(
+            awq_apply_scaled(cons_mod.weight.detach(), s_dev).to(cdtype)
+        )
+        inv = (1.0 / s_dev).to(pdtype)
+        prod_mod.weight.data.copy_(
+            (prod_mod.weight.detach().float() * inv.view(-1, 1)).to(pdtype)
+        )
+        if prod_mod.bias is not None:
+            prod_mod.bias.data.copy_(
+                (prod_mod.bias.detach().float() * inv).to(prod_mod.bias.dtype)
+            )
+
+    def _sq_fold_ov(self, layer_module, o_mod, v_mod, s, num_heads, kv_heads,
+                    v_path, o_path) -> None:
+        """MLA ov fold: o_proj input-col *= s ; kv_b_proj v-output-row *= 1/s.
+
+        v is the last ``v_head_dim`` channels of each head group in kv_b_proj's
+        output [num_heads*(qk_nope+v_head)]. Requires v_mod == kv_b_proj and a
+        head-structured s; falls back to the clean pair fold when shapes align.
+        """
+        from ..scale_search import awq_apply_scaled
+        try:
+            cfg = getattr(self._runtime_model, "config", None) or getattr(layer_module, "config", None)
+            v_head = getattr(cfg, "v_head_dim", None)
+            qk_nope = getattr(cfg, "qk_nope_head_dim", None)
+            nh = num_heads or getattr(cfg, "num_attention_heads", None)
+            if v_head and qk_nope and nh:
+                per_head = qk_nope + v_head
+                # s is per o_proj input channel = [num_heads * v_head]; reshape to
+                # the per-head v slice [nh, v_head] and scale those kv_b_proj rows.
+                s_v = s.to(v_mod.weight.device).float().view(nh, v_head)
+                # o_proj input-col ×s
+                o_mod.weight.data.copy_(
+                    awq_apply_scaled(o_mod.weight.detach(), s.to(o_mod.weight.device)).to(o_mod.weight.dtype)
+                )
+                inv = (1.0 / s_v)
+                w = v_mod.weight.detach().float().view(nh, per_head, -1)
+                w[:, -v_head:, :] = w[:, -v_head:, :] * inv.unsqueeze(-1)
+                v_mod.weight.data.copy_(w.reshape(v_mod.weight.shape).to(v_mod.weight.dtype))
+                if v_mod.bias is not None:
+                    vb = v_mod.bias.detach().float().view(nh, per_head)
+                    vb[:, -v_head:] = vb[:, -v_head:] * inv
+                    v_mod.bias.data.copy_(vb.reshape(v_mod.bias.shape).to(v_mod.bias.dtype))
+                return
+        except Exception as e:  # noqa: BLE001 - never break quant on an ov edge case
+            logger.warning(f"[{self._TAG}] smooth_quant ov: head-dim fold failed ({e}); "
+                           f"falling back to clean pair fold")
+        self._sq_fold_pair(o_mod, v_mod, s)
 
     def _pack_quant_linear_tensors(
         self,
@@ -846,21 +2041,24 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
         scales: torch.Tensor,
         zeros: torch.Tensor,
         g_idx: torch.Tensor,
+        wbits: Optional[int] = None,
     ) -> Tuple[Dict[str, torch.Tensor], List[str]]:
+        bits = self.wbits if wbits is None else int(wbits)
         quant_linear = GPTQQuantLinear(
-            bits=self.wbits,
+            bits=bits,
             group_size=self.groupsize,
             infeatures=linear_module.in_features,
             outfeatures=linear_module.out_features,
             bias=linear_module.bias is not None,
             weight_dtype=linear_module.weight.dtype,
             backend=self.target_backend,
+            act_bits=self.act_bits,
         )
         proxy = SimpleNamespace(
             weight=linear_module.weight.detach().cpu(),
             bias=(linear_module.bias.detach().cpu() if linear_module.bias is not None else None),
         )
-        quant_linear.pack(proxy, scales.cpu(), zeros.cpu(), g_idx.cpu())
+        quant_linear.pack(proxy, scales.cpu(), zeros.cpu(), g_idx.cpu(), module_name=module_name)
 
         tensors: Dict[str, torch.Tensor] = {}
         quantized_names: List[str] = []
@@ -875,6 +2073,9 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
                     f"{module_name}.weight_offset",
                 ]
             )
+            if getattr(quant_linear, "scale_bias", None) is not None:
+                tensors[f"{module_name}.scale_bias"] = quant_linear.scale_bias.cpu()
+                quantized_names.append(f"{module_name}.scale_bias")
         else:
             tensors[f"{module_name}.qweight"] = quant_linear.qweight.cpu()
             tensors[f"{module_name}.qzeros"] = quant_linear.qzeros.cpu()
@@ -923,13 +2124,17 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
                         handler_key = f"{experts_module_path}.{chunk_start}.{param_name}"
                         handlers[handler_key] = BatchedGPTQModule(
                             slice_linears,
-                            wbits=self.wbits,
+                            wbits=self._resolve_layer_wbits(module_rel_name),
                             groupsize=self.groupsize,
                             blocksize=self.blocksize,
                             sym=self.sym,
                             percdamp=self.percdamp,
                             preproc_hessian=self.preproc_hessian,
                             hessian_device=torch.device("cpu"),
+                            rtn=self._expert_rtn,
+                            ssz=self._expert_ssz,
+                            ssz_step=self.ssz_step,
+                            clip_search=self._clip_cfg,
                         )
                 else:
                     # Per-expert: create num_experts GPTQModule handlers
@@ -940,7 +2145,7 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
                         )
                         handlers[expert_rel_name] = GPTQModule(
                             slice_linear,
-                            wbits=self.wbits,
+                            wbits=self._resolve_layer_wbits(expert_rel_name),
                             groupsize=self.groupsize,
                             blocksize=self.blocksize,
                             actorder=self.actorder,
@@ -949,10 +2154,15 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
                             percdamp=self.percdamp,
                             preproc_hessian=self.preproc_hessian,
                             hessian_device=torch.device("cpu"),
+                            rtn=self._expert_rtn,
+                            ssz=self._expert_ssz,
+                            ssz_step=self.ssz_step,
+                            clip_search=self._clip_cfg,
                         )
             else:
-                # Standard 2D Linear
-                submodule = _get_child_module(layer_module, module_rel_name)
+                # Standard 2D Linear（容错解析：模块链不可解析（如半初始化/独立专家布局）
+                # 时优雅跳过——与 _try_get_child 的 SQ 路径语义一致）
+                submodule = self._try_get_child(layer_module, module_rel_name)
                 if not isinstance(submodule, nn.Linear):
                     continue
                 hessian_device = None
@@ -960,7 +2170,7 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
                     hessian_device = torch.device("cpu")
                 handlers[module_rel_name] = GPTQModule(
                     submodule,
-                    wbits=self.wbits,
+                    wbits=self._resolve_layer_wbits(module_rel_name),
                     groupsize=self.groupsize,
                     blocksize=self.blocksize,
                     actorder=self.actorder,
@@ -975,7 +2185,7 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
     _EXPERT_PACKED_RE = re.compile(r"^(.+)\.experts\.(\d+)\.([^.]+)\.(.+)$")
 
     # NPU (Ascend) suffixes: output dimension is dim=0 (weight is [out, in//8])
-    _NPU_SUFFIXES = {"weight", "weight_scale", "weight_offset"}
+    _NPU_SUFFIXES = {"weight", "weight_scale", "weight_offset", "scale_bias"}
     # GPU (GPTQ) suffixes: output dimension is dim=1 (qweight is [in//8, out])
     _GPU_SUFFIXES = {"qweight", "qzeros", "scales"}
     # g_idx is 1D [infeatures], identical for gate_proj and up_proj; do NOT concatenate
@@ -1287,6 +2497,7 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
                                 scales=expert_scales,
                                 zeros=expert_zeros,
                                 g_idx=all_g_idx,
+                                wbits=self._resolve_layer_wbits(expert_rel_name),
                             )
                             for rel_name, t in packed_tensors.items():
                                 layer.tensors[rel_name] = t
@@ -1342,6 +2553,7 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
                     scales=scales,
                     zeros=zeros,
                     g_idx=g_idx,
+                    wbits=self._resolve_layer_wbits(module_rel_name),
                 )
                 layer.tensors.pop(rel_weight_name, None)
                 layer.tensors.pop(rel_bias_name, None)
@@ -1361,12 +2573,23 @@ class GPTQAlgorithm(BaseHessianAlgorithm):
             return
 
         if self.target_backend == "npu":
+            model_quant_type = self._ascend_quant_type
+            if self.layer_routing:
+                # Mixed quant (e.g. MoE W4A8 + dense W8A8): top-level model_quant_type
+                # is W8A8_DYNAMIC (verified against GLM-5.2-w4a8c8 artifact). Per-tensor
+                # annotation in the desc drives per-layer scheme selection.
+                route_wbits = {int(e.get("wbits", self.wbits)) for e in self.layer_routing}
+                max_wbits = max(route_wbits | {self.wbits})
+                model_quant_type = (
+                    f"W{max_wbits}A8_DYNAMIC" if self.act_bits == 8 else f"W{max_wbits}A16"
+                )
             self._model_config.ascend_quant_config = {
-                "model_quant_type": self._ascend_quant_type,
+                "model_quant_type": model_quant_type,
                 "group_size": self.groupsize,
                 "quant_layer_types": ["GPTQQuantLinear"],
                 "include_g_idx": True,
                 "has_offset": True,
+                "act_bits": self.act_bits,
             }
             if hasattr(self._model_config, "quantization_config"):
                 try:
