@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-sys.path.insert(0, "/home/yult/llm_infer_workspace/ylt/qwen_w4a8/eval_ctx")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from niah_probe import build_case, load_haystack, post, WIKITEXT  # noqa: E402
 
 DEPTHS8 = [0.04, 0.16, 0.28, 0.4, 0.52, 0.64, 0.78, 0.92]

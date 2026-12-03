@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-HAY = "/home/yult/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/wikitext_train.txt"
+HAY = os.environ.get("WIKITEXT_TRAIN", "/path/to/wikitext_train.txt")
 
 
 def post(url, payload, timeout=900):

@@ -23,7 +23,7 @@ import sys
 import numpy as np
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-CORE5 = "/home/yult/llm_infer_workspace/ylt/qwen_w4a8/eval_core5"
+CORE5 = os.environ.get("QWEN_EVAL_CORE5", "/path/to/qwen_w4a8/eval_core5")
 CEVAL = BASE
 MMLU_LETTERS = list("ABCDEFGHIJKLMNOP")
 

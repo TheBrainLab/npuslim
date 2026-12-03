@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pyarrow.parquet as pq
 
-DIR = "/home/yult/llm_infer_workspace/ylt/qwen_w4a8/ceval"
+DIR = os.environ.get("QWEN_CEVAL_DIR", "/path/to/qwen_w4a8/ceval")
 LETTERS = ["A", "B", "C", "D"]
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

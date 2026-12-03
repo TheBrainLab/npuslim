@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import urllib.request
 
-WIKITEXT = "/home/yult/llm_infer_workspace/ylt/glm52-qad/p2bcd_data/wikitext_train.txt"
+WIKITEXT = os.environ.get("WIKITEXT_TRAIN", "/path/to/wikitext_train.txt")
 CHARS_PER_TOKEN = 4.0
 DEPTHS_SINGLE = [0.05, 0.15, 0.3, 0.5, 0.7, 0.85, 0.95]
 KEYS_MULTI = ["alpha", "beta", "gamma", "delta"]
