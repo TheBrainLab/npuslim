@@ -17,6 +17,11 @@ class TextDataset(BaseDataset):
 
     def __init__(self, *args, data_path: str, **kwargs):
         super().__init__(*args, **kwargs)
+        # See MixedDomainDataset: VLM AutoProcessor must be unwrapped to its
+        # tokenizer for text-only calibration.
+        tokenizer = getattr(self.processor, "tokenizer", None)
+        if tokenizer is not None:
+            self.processor = tokenizer
         self.data_path = str(data_path)
         self._load_data()
 
