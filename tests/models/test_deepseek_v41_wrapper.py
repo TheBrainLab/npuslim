@@ -12,7 +12,6 @@ def model_path():
 
     candidates = [
         os.environ.get("DSV41_MODEL_PATH"),
-        "/mnt/slow/models/DeepSeek-V4.1-Flash",
     ]
     for c in candidates:
         if c and __import__("pathlib").Path(c, "config.json").exists():

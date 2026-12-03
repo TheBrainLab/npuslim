@@ -33,7 +33,6 @@ def _ms_ref_root() -> Path:
     candidates = [
         Path(__import__("os").environ.get(env, "")) if __import__("os").environ.get(env) else None,
         REPO_ROOT.parent / "ref_repos" / "msmodelslim",
-        Path("/home/yult/llm_infer_workspace/ylt/ref_repos/msmodelslim"),
     ]
     for c in candidates:
         if c and (c / "msmodelslim" / "model" / "deepseek_v4_1_flash" / "checkpoint.py").exists():
@@ -46,7 +45,6 @@ def _model_root() -> Path:
 
     candidates = [
         os.environ.get("DSV41_MODEL_PATH"),
-        "/mnt/slow/models/DeepSeek-V4.1-Flash",
     ]
     for c in candidates:
         if c and Path(c, "model.safetensors.index.json").exists():

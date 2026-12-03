@@ -6,14 +6,14 @@ metadata:
 resources:
   - id: qwen
     type: Qwen3Model
-    path: /llm_infer_workspace/lichc/models/Qwen3-235B-A22B-Instruct-2507
+    path: /path/to/lichc/models/Qwen3-235B-A22B-Instruct-2507
     device_map: cpu           # cpu：量化主流程在 CPU 侧（Hessian/backfill），fasterquant 逐块上 NPU
     model_hub: ms
 
   - id: calib_data
     type: MixedDomain          # 多域混合校准（chat+code+math+web，474 样本），与 30B W4A8 同套数据；
                                # APEX 实证优于单域（w4a16 版用的 sharegpt 单域）；模型无关，随 tokenizer 渲染
-    data_path: /llm_infer_workspace/ylt/npuslim/dataset/calib/mixed_chat_code.jsonl
+    data_path: /path/to/ylt/npuslim/dataset/calib/mixed_chat_code.jsonl
     num_samples: 128           # 校准样本数（default: 128）
     max_seq_length: 2048       # 短于窗口的样本自动跳过（GPTQ 需等长无 padding 批次）
 
@@ -59,8 +59,8 @@ recipe:
 
 # 在 C3f_super9 上（editable 镜像 vllm-ascend-npuslim-editable:v0.23.0rc1-a3-s9 容器内）：
 # 默认使用第一张 NPU 卡（无需设置任何设备变量；多卡互斥时再设 ASCEND_RT_VISIBLE_DEVICES）
-# cd /llm_infer_workspace/ylt/npuslim && \
-# HF_DATASETS_CACHE=/llm_infer_workspace/ylt/hf_datasets_cache \
+# cd /path/to/ylt/npuslim && \
+# HF_DATASETS_CACHE=/path/to/ylt/hf_datasets_cache \
 # nohup python tools/run.py \
 #   -c configs/qwen3/gptq/qwen3_235b_a22b_2507-w4a8_npu.yaml \
 #   > ./logs/run_qwen3_235b_w4a8_$(date +%m%d).log 2>&1 &

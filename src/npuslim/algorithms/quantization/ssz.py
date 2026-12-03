@@ -19,7 +19,7 @@ arbitrary number of rows ([N, in]) at once, so it works both per-expert and
 across a batched expert chunk.
 
 Reference file:
-    /data/yult/llm_inference/msmodelslim/msmodelslim/core/quantizer/impl/ssz.py
+    $MSMODELSLIM_ROOT/msmodelslim/core/quantizer/impl/ssz.py
 """
 
 from __future__ import annotations
