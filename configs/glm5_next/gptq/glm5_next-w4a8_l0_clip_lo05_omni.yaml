@@ -1,0 +1,83 @@
+# NOTE: example paths; copy to configs/local/ and edit for your environment
+metadata:
+  name: "GLM5Next_W4A8_L0_ClipLo05_Omni"
+  description: >-
+    GLM-5.3-Flash W4A8 primary recipe (A-L0). Routed experts use W4A8 with
+    SSZ + per-channel clip-search (lo=0.5) + OmniQuant-style activation-aware
+    scale refinement; dense/shared MLP and DSA/MLA q_a/q_b/kv_a/o use W8A8.
+    KDA/linear attention, vision, router, kv_b_proj and indexer.wk/
+    weights_proj/wq_b stay FLOAT. MTP layer 45 is left FLOAT.
+    Calibration: text-only 128 x 1024.
+
+resources:
+  - id: glm5_next
+    type: GLM5Next
+    path: /mnt/slow/models/GLM-5.3-Flash-BF16
+    trust_remote_code: true
+    low_cpu_mem_usage: true
+    device_map: cpu
+
+  - id: calib_data
+    type: MixedDomain
+    data_path: dataset/calib/mixed_chat_code.jsonl
+    num_samples: 128
+    max_seq_length: 1024
+
+recipe:
+  - name: "W4A8_GLM5Next_L0_ClipLo05_Omni"
+    type: compressor
+    model: "@glm5_next"
+    dataloader:
+      dataset: "@calib_data"
+      batch_size: 4
+      shuffle: true
+      pin_memory: true
+    algorithm:
+      type: GPTQ
+      wbits: 4
+      act_bits: 8
+      groupsize: -1
+      save_backend: npu
+      expert_chunk_size: 1
+      layer_routing:
+        - patterns:
+            - "*.self_attn.q_a_proj"
+            - "*.self_attn.q_b_proj"
+            - "*.self_attn.kv_a_proj_with_mqa"
+            - "*.self_attn.o_proj"
+            - "*.mlp.shared_experts.*"
+            - "*.mlp.gate_proj"
+            - "*.mlp.up_proj"
+            - "*.mlp.down_proj"
+          wbits: 8
+      max_calib_samples: 128
+      blocksize: 256
+      actorder: true
+      quantize_mtp: false
+      save_mtp_debug: false
+      expert_mode: ssz
+      ssz_step: 10
+      expert_clip_search:
+        lo: 0.5
+        hi: 1.0
+        steps: 20
+        with_ssz: false
+        omni_steps: 60
+        omni_lr: 0.02
+    ignore_layers:
+      - "model.visual.*"
+      - "model.language_model.embed_tokens"
+      - "model.language_model.layers.*.mlp.gate"
+      - "re:model\\.language_model\\.layers\\.(0|1|2|4|5|6|8|9|10|12|13|14|16|17|18|20|21|22|24|25|26|28|29|30|32|33|34|36|37|38|40|41|42|44)\\.self_attn\\..*"
+      - "model.language_model.layers.*.self_attn.kv_b_proj"
+      - "model.language_model.layers.*.self_attn.indexer.wk"
+      - "model.language_model.layers.*.self_attn.indexer.weights_proj"
+      - "model.language_model.layers.*.self_attn.indexer.wq_b"
+      - "model.language_model.layers.45.*"
+    execution:
+      mode: streaming
+      chunk_size: 1
+      resume: true
+    saver:
+      type: StreamingHuggingFaceSaver
+      save_dir: "./outputs_npu"

@@ -1,0 +1,43 @@
+# NOTE: example paths; copy to configs/local/ and edit for your environment
+metadata:
+  name: "DeepSeek_V41_Flash_FP4FP8_to_W4A8"
+  description: >-
+    DeepSeek-V4.1-Flash（FP8 32x32块 + ue8m0 scale；FP4 experts）→ Ascend W4A8_DYNAMIC
+    免校准数据无关转换。逐层流式：解码(E4M3/E2M1+E8M0) → BF16 → per-group INT4 RTN
+    → Ascend 补码 nibble 打包 + scale_bias。无 dataloader（不需要校准数据）。
+    依据: docs/design/deepseek-v41-fp4fp8-to-int4-plan.md
+    # 变体: group_size 改 0 = per-channel（部署端 per-channel 路径已验证形态）
+    # 保守变体: ignore_layers 加 ["layers.*.attn.*"] 仅转 FFN/专家（dense 保持 BF16）
+
+resources:
+  - id: dsv41
+    type: DeepSeekV41
+    path: /mnt/slow/models/DeepSeek-V4.1-Flash
+    device_map: cpu
+
+recipe:
+  - name: "FP4FP8_to_W4A8"
+    type: compressor
+    model: "@dsv41"
+    algorithm:
+      type: FP4FP8ToInt4
+      save_backend: npu
+      group_size: 32        # 0=per-channel; 32/64/128/256 per-group
+      quantize_mtp: true    # MTP(DSpark draft) 层同构，一并转换
+    ignore_layers: []       # wrapper 已内置跳过: *.ffn.gate / indexer / *.engram.embed
+    execution:
+      mode: streaming
+      chunk_size: 1         # 必须=1: engram 层单层 ~115GB 峰值内存（1TB 主机安全）
+      resume: false         # 框架约束: resume 与 quantize_mtp 互斥；中断则整体重跑
+    saver:
+      type: StreamingHuggingFaceSaver
+      save_dir: "/mnt/slow/ylt/dsv41_w4a8"
+
+# 运行（宿主机 your-host，CPU 容器）:
+# docker run -d --name dsv41-convert \
+#   -v /path/to/workspace:/ws -v /mnt/slow:/mnt/slow \
+#   -w /ws/npuslim_repo_glm53 -e PYTHONPATH=/ws/npuslim_repo_glm53/src \
+#   vllm-ascend-npuslim:v0.23.0rc1-a3 \
+#   python tools/run.py -c configs/deepseek_v41/fp4fp8_to_int4/dsv41-flash-w4a8.yaml
+# 产物: /mnt/slow/ylt/dsv41_w4a8/dsv41-flash-w4a8/（model-*.safetensors + index
+#        + quant_model_description.json + 去 quantization_config 的 config.json）

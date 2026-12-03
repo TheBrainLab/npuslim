@@ -1,0 +1,83 @@
+# NOTE: example paths; copy to configs/local/ and edit for your environment
+metadata:
+  name: "Qwen38_Flash_Next_W4A8"
+  description: >-
+    Qwen3.8-Flash-Next (Qwen4Exp) W4A8. Routed experts (fused 3D
+    gate_up_proj/down_proj) use W4A8 with SSZ + per-channel clip-search +
+    OmniQuant-style activation-aware refinement; full-attention q/k/v/o and
+    indexer.index_qk_proj use W8A8. GDN/linear attention, shared expert/router,
+    hyper-connection, PLE/ngram, vision, embed/lm_head/norm and the MTP draft
+    head stay FLOAT. Calibration: text-only 128 x 1024.
+
+resources:
+  - id: qwen38_flash_next
+    type: Qwen4Exp
+    path: /mnt/slow/models/Qwen3.8-Flash-Next
+    model_hub: hf
+    device_map: cpu
+    trust_remote_code: true
+    low_cpu_mem_usage: true
+
+  - id: calib_data
+    type: MixedDomain
+    data_path: dataset/calib/mixed_chat_code.jsonl
+    num_samples: 128
+    max_seq_length: 1024
+
+recipe:
+  - name: "Qwen38_Flash_Next_W4A8"
+    type: compressor
+    model: "@qwen38_flash_next"
+    dataloader:
+      dataset: "@calib_data"
+      batch_size: 4
+      shuffle: true
+      pin_memory: true
+    algorithm:
+      type: GPTQ
+      wbits: 4
+      act_bits: 8
+      groupsize: -1
+      blocksize: 256
+      actorder: true
+      max_calib_samples: 128
+      save_backend: npu
+      expert_chunk_size: 1
+      expert_mode: ssz
+      ssz_step: 10
+      expert_clip_search:
+        lo: 0.5
+        hi: 1.0
+        steps: 20
+        with_ssz: false
+        omni_steps: 60
+        omni_lr: 0.02
+      quantize_mtp: false
+      save_mtp_debug: false
+      layer_routing:
+        - patterns:
+            - "*.mlp.experts.*"
+          wbits: 4
+        - patterns:
+            - "*.self_attn.*"
+          wbits: 8
+    ignore_layers:
+      - "lm_head"
+      - "model.visual.*"
+      - "model.language_model.embed_tokens"
+      - "model.language_model.hyper_connection_mixer.*"
+      - "model.language_model.layers.*.linear_attn.*"
+      - "model.language_model.layers.*.mlp.gate"
+      - "model.language_model.layers.*.mlp.shared_expert*"
+      - "model.language_model.layers.*.attn_hyper_connection.*"
+      - "model.language_model.layers.*.mlp_hyper_connection.*"
+      - "model.language_model.layers.*.ple.*"
+      - "model.language_model.layers.*.self_attn.indexer.*norm*"
+      - "mtp.*"
+    execution:
+      mode: streaming
+      chunk_size: 1
+      resume: true
+    saver:
+      type: StreamingHuggingFaceSaver
+      save_path: "/mnt/slow/ylt/qwen_w4a8/qwen38_flash_next_w4a8"
