@@ -13,7 +13,7 @@ markdown 围栏 > 原文回退。
 
 容器是 ephemeral（docker rm/recreate 或镜像重 build 即丢），本件为源码归档；
 镜像重建后用 apply(utils_path) 重打。读法：
-  from tools.qad.mbpp_extract_patch_1010b import apply
+  from tools.eval.code.mbpp_extract_patch_1010b import apply
   apply("<LM_EVAL_MBPP_UTILS>")
 """
 import re

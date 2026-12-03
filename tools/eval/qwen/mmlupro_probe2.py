@@ -2,7 +2,7 @@
 """MMLU-Pro CoT probe with hardened answer extraction (local copy for the 2,000 subset).
 
 Protocol (identical for all four arms):
-  * 0-shot CoT prompt (AISBench style), same as tools/qad/mmlu_pro_probe.py
+  * 0-shot CoT prompt (AISBench style), same as tools/eval/text/mmlu_pro_probe.py
   * temperature 0, max_tokens 3072, non-thinking (reasoning_effort=low)
   * answer extraction cascade: ANSWER tag -> "answer is X" -> last-line letter ->
     parenthesised letter in the tail; parse_method is recorded so the summary can
