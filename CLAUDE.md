@@ -206,6 +206,7 @@ recipe:
 |-----------|--------------|-------------|
 | INT8Dynamic | `INT8Dynamic` | Per-channel weight, per-token activation quantization |
 | GPTQ | `GPTQ` | Activation-aware weight quantization with Hessian statistics |
+| FP4FP8ToInt4 | `FP4FP8ToInt4` (aliases FP8ToInt4/W4A8Convert) | Data-free FP8-block/FP4 → Ascend W4A8 conversion (DeepSeek-V4.1-Flash style source) |
 
 ## Supported Models
 
@@ -214,6 +215,7 @@ recipe:
 | Qwen3 | `Qwen3` (or `Qwen3Model`) | Qwen3 series |
 | OPT | `OPT` (or `OPTModel`) | Meta OPT series |
 | GLM-5 | `GLM5` | GlmMoeDsa with MLA attention |
+| DeepSeek-V4.1-Flash | `DeepSeekV41` | DeepseekV41 fp8/fp4 checkpoint → W4A8 data-free conversion (manual config parse) |
 
 ## Plugin System
 

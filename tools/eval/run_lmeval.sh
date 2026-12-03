@@ -258,6 +258,7 @@ if [[ "$BACKEND" == "api" ]]; then
     fi
     MODEL_ARGS+=",max_length=${MAX_MODEL_LEN}"
     MODEL_ARGS+=",trust_remote_code=True"
+    MODEL_ARGS+=",num_concurrent=32"
     if [[ "$API_CHAT" == true ]]; then
         LM_EVAL_MODEL="local-chat-completions"
     else
