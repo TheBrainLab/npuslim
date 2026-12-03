@@ -8,13 +8,13 @@ plain mbpp 的 utils.py 无提取滤镜 → pass@1 塌到 ~0.02（与 ppl 数量
 markdown 围栏 > 原文回退。
 
 已在 your-container 容器（training nodes）lm_eval 路径实测有效：
-  /usr/local/python3.12.13/lib/python3.12/site-packages/lm_eval/tasks/mbpp/utils.py
+  <LM_EVAL_MBPP_UTILS>
   → pass_at_1() 内 predictions 二次包装 _extract_mbpp_code_1010b(p)。
 
 容器是 ephemeral（docker rm/recreate 或镜像重 build 即丢），本件为源码归档；
 镜像重建后用 apply(utils_path) 重打。读法：
   from tools.qad.mbpp_extract_patch_1010b import apply
-  apply("/usr/local/python3.12.13/lib/python3.12/site-packages/lm_eval/tasks/mbpp/utils.py")
+  apply("<LM_EVAL_MBPP_UTILS>")
 """
 import re
 

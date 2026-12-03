@@ -29,10 +29,21 @@ import re
 import pyarrow.parquet as pq
 import requests
 
-UTILS = "/usr/local/python3.12.13/lib/python3.12/site-packages/lm_eval/tasks/mmmu/utils.py"
+UTILS = os.environ.get("LM_EVAL_MMMU_UTILS") or next(
+    iter(
+        sorted(
+            glob.glob(
+                "/usr/local/python3*/lib/python3*/site-packages/lm_eval/tasks/mmmu/utils.py"
+            )
+        )
+    ),
+    "",
+)
 
 
 def load_mmmu_utils():
+    if not UTILS:
+        raise RuntimeError("lm_eval MMMU utils not found; set LM_EVAL_MMMU_UTILS")
     spec = importlib.util.spec_from_file_location("mmmu_utils", UTILS)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)

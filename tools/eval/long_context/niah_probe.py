@@ -42,7 +42,7 @@ def load_haystack(path: str) -> str:
         raise SystemExit("no haystack source available")
 
 
-# Local API calls must bypass any host proxy (坑51: 10.1.0.x 会被死代理劫持 -> 502)
+# Local API calls must bypass any host proxy (坑51: 内网地址 会被死代理劫持 -> 502)
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
