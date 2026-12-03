@@ -409,6 +409,8 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         if self._runtime_device is None:
             raise RuntimeError(f"[{self._TAG}] runtime device is not initialized")
 
+        device_resolver = getattr(self._model_obj, "runtime_tensor_device", None)
+
         assigned: List[str] = []
         for full_name, tensor in tensor_map.items():
             # Align meta-tensor dtype with checkpoint dtype to prevent
@@ -428,11 +430,22 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
                         old, device="meta", dtype=tensor.dtype
                     )
 
+            target_device = self._runtime_device
+            if callable(device_resolver):
+                override = device_resolver(full_name)
+                if override is not None:
+                    target_device = (
+                        override if isinstance(override, torch.device) else torch.device(override)
+                    )
+                    logger.info(
+                        f"[{self._TAG}] pinning runtime tensor to {target_device}: {full_name}"
+                    )
+
             set_module_tensor_to_device(
                 self._runtime_model,
                 full_name,
-                device=self._runtime_device,
-                value=tensor if tensor.device == self._runtime_device else tensor.to(self._runtime_device),
+                device=target_device,
+                value=tensor if tensor.device == target_device else tensor.to(target_device),
             )
             assigned.append(full_name)
         return assigned
