@@ -334,6 +334,11 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
                 continue
 
             if tensor.ndim == 3:
+                # Only fused MoE expert parameters are 3D quantization targets.
+                # GLM5Next's linear-attention conv1d.weight is also 3D but is a
+                # plain convolution (kept FLOAT), so guard on ".experts.".
+                if ".experts." not in rel_name:
+                    continue
                 # 3D fused MoE Parameter (e.g., mlp.experts.gate_up_proj [E, 2I, H])
                 # No .weight suffix; rel_name IS the module path
                 module_rel_name = rel_name
@@ -372,6 +377,14 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         module_name: str,
         module_tensors: Dict[str, torch.Tensor],
     ) -> Dict[str, torch.Tensor]:
+        # Model-specific checkpoint -> runtime key mapping (e.g. GLM5Next's
+        # hc_attn_* / forget-gate / separate conv1d -> HF nested/fused keys).
+        # The original layer.tensors are intentionally left untouched so the
+        # saved artifact keeps the deployment-native naming.
+        preparer = getattr(self._model_obj, "prepare_runtime_tensor_map", None)
+        if callable(preparer):
+            module_tensors = preparer(module_name, module_tensors)
+
         tensor_map: Dict[str, torch.Tensor] = {}
         for rel_name, tensor in module_tensors.items():
             if not torch.is_tensor(tensor):
@@ -396,6 +409,8 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         if self._runtime_device is None:
             raise RuntimeError(f"[{self._TAG}] runtime device is not initialized")
 
+        device_resolver = getattr(self._model_obj, "runtime_tensor_device", None)
+
         assigned: List[str] = []
         for full_name, tensor in tensor_map.items():
             # Align meta-tensor dtype with checkpoint dtype to prevent
@@ -415,11 +430,22 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
                         old, device="meta", dtype=tensor.dtype
                     )
 
+            target_device = self._runtime_device
+            if callable(device_resolver):
+                override = device_resolver(full_name)
+                if override is not None:
+                    target_device = (
+                        override if isinstance(override, torch.device) else torch.device(override)
+                    )
+                    logger.info(
+                        f"[{self._TAG}] pinning runtime tensor to {target_device}: {full_name}"
+                    )
+
             set_module_tensor_to_device(
                 self._runtime_model,
                 full_name,
-                device=self._runtime_device,
-                value=tensor if tensor.device == self._runtime_device else tensor.to(self._runtime_device),
+                device=target_device,
+                value=tensor if tensor.device == target_device else tensor.to(target_device),
             )
             assigned.append(full_name)
         return assigned
@@ -450,9 +476,34 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         for batch in calib_data:
             yield batch
 
+    def _ensure_visual_device(self, batch: Dict[str, Any]) -> None:
+        """Move the vision tower to the runtime device for multimodal calibration.
+
+        The streaming loader keeps pre-transformer modules (the visual tower) on
+        CPU while language layers are quantized on NPU; feeding pixel_values
+        then fails inside the vision rotary embedding with a device mismatch.
+        """
+        if "pixel_values" not in batch or self._runtime_model is None:
+            return
+        visual = getattr(self._runtime_model, "visual", None)
+        if visual is None:
+            inner = getattr(self._runtime_model, "model", None)
+            visual = getattr(inner, "visual", None)
+        if visual is None:
+            return
+        try:
+            first = next(visual.parameters())
+        except StopIteration:
+            return
+        if first.is_meta or first.device == self._runtime_device:
+            return
+        visual.to(self._runtime_device)
+        logger.info(f"[{self._TAG}] moved visual tower to {self._runtime_device}")
+
     def _move_batch_to_device(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         if self._runtime_device is None:
             raise RuntimeError(f"[{self._TAG}] runtime device is not initialized")
+        self._ensure_visual_device(batch)
         moved: Dict[str, Any] = {}
         for key, value in batch.items():
             if torch.is_tensor(value):
@@ -699,6 +750,10 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         - Recomputes act(gate)*up for down_proj input
         """
         act_fn = getattr(experts_module, "act_fn", F.silu)
+        # GLM5Next experts expose _apply_gate() which applies swiglu_limit
+        # clamping; prefer it over the plain act_fn fallback so down_proj
+        # calibration statistics match the real forward.
+        apply_gate = getattr(experts_module, "_apply_gate", None)
         num_experts = getattr(experts_module, "num_experts", 0)
         gate_up_proj = getattr(experts_module, "gate_up_proj", None)
         # Cache intermediate activations per expert within a single hook call
@@ -746,8 +801,11 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
                     if needs_down and gate_up_proj is not None:
                         if e not in _intermediate_cache:
                             gu = F.linear(x, gate_up_proj[e])
-                            gate, up = gu.chunk(2, dim=-1)
-                            _intermediate_cache[e] = act_fn(gate) * up
+                            if apply_gate is not None:
+                                _intermediate_cache[e] = apply_gate(gu)
+                            else:
+                                gate, up = gu.chunk(2, dim=-1)
+                                _intermediate_cache[e] = act_fn(gate) * up
                         intermediate = _intermediate_cache[e]
                         h, local_idx = handlers_for_e["down_proj"]
                         if hasattr(h, "add_batch_for_expert"):
@@ -805,6 +863,17 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
                         )
                     self._prev_topk_indices[start:end] = topk_cpu
         self._inps, self._outs = self._outs, self._inps
+        if os.environ.get("NPUSLIM_RESUME_DEBUG"):
+            try:
+                _isum = float(self._inps.float().sum())
+                _t = self._prev_topk_indices
+                _tsum = int(_t.float().sum()) if _t is not None else -1
+                logger.info(
+                    f"[RESUME-DBG] {layer_name}: inps_sum={_isum:.6f} "
+                    f"inps_shape={list(self._inps.shape)} topk_sum={_tsum}"
+                )
+            except Exception as _e:  # noqa: BLE001
+                logger.warning(f"[RESUME-DBG] {layer_name}: dump failed ({_e})")
 
     def _validate_chunk_order(self, chunk) -> None:
         if not chunk.layers:
@@ -866,6 +935,17 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
         tmp_path = path.with_name(path.name + ".tmp")
         torch.save(payload, tmp_path)
         os.replace(tmp_path, path)
+        if os.environ.get("NPUSLIM_RESUME_DEBUG"):
+            try:
+                _is = float(self._inps.float().sum()) if self._inps is not None else None
+                _ts = (int(self._prev_topk_indices.float().sum())
+                       if self._prev_topk_indices is not None else None)
+                logger.info(
+                    f"[RESUME-DBG-SAVE] next_layer={self._next_expected_layer_index} "
+                    f"inps_sum={_is} topk_sum={_ts}"
+                )
+            except Exception:  # noqa: BLE001
+                pass
 
     def load_resume_state(self, path) -> Optional[int]:
         """Restore state saved by save_resume_state. Returns next expected layer index."""
@@ -903,7 +983,28 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
             f"topk={'None' if topk is None else list(topk.shape)}, "
             f"next_layer={self._next_expected_layer_index}"
         )
+        if os.environ.get("NPUSLIM_RESUME_DEBUG"):
+            try:
+                _is = float(self._inps.float().sum())
+                _ts = (int(self._prev_topk_indices.float().sum())
+                       if self._prev_topk_indices is not None else None)
+                _lk = {k: (float(v.float().sum()) if torch.is_tensor(v) else v)
+                       for k, v in self._layer_kwargs.items()}
+                logger.info(
+                    f"[RESUME-DBG-LOAD] next_layer={self._next_expected_layer_index} "
+                    f"inps_sum={_is} topk_sum={_ts} layer_kwargs={_lk}"
+                )
+            except Exception:  # noqa: BLE001
+                pass
         return self._next_expected_layer_index
+
+    def _apply_scale_search(self, layer, handlers, chunk) -> None:
+        """Hook for scale search preprocessing (AWQ/SmoothQuant).
+
+        Override in subclasses (e.g. GPTQAlgorithm) to apply per-channel scaling
+        before quantization. Default: no-op.
+        """
+        pass
 
     def process_chunk(self, chunk) -> Any:
         if self._runtime_model is None:
@@ -963,6 +1064,7 @@ class BaseHessianAlgorithm(BaseQuantizationAlgorithm):
                         layer_name=layer.name,
                         chunk_index=chunk.chunk_index,
                     )
+                    self._apply_scale_search(layer, handlers, chunk)
 
                 layer_quantized_names, layer_processed_weights = self._process_layer_handlers(
                     layer,

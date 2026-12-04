@@ -1,0 +1,64 @@
+# NOTE: example paths; copy to configs/local/ and edit for your environment
+metadata:
+  name: "Qwen3_8_27B_GPTQ_Mixed_W4A8_MLP_W8A8_Attn"
+  description: >-
+    Qwen3.8-27B dense hybrid-attention VLM W4A8 pilot. MLP gate/up use W4A8;
+    MLP down_proj and full attention (16 layers) use W8A8; GDN linear attention
+    (48 layers), vision tower, token embedding, lm_head and the top-level MTP
+    head stay BF16. Calibration: 128 x 1024 mixed chat/code text.
+
+resources:
+  - id: qwen3_8
+    type: Qwen3_5
+    path: /mnt/slow/models/Qwen3.8-27B
+    model_hub: hf
+    device_map: cpu
+    trust_remote_code: true
+    low_cpu_mem_usage: true
+
+  - id: calib_data
+    type: MixedDomain
+    data_path: dataset/calib/mixed_chat_code.jsonl
+    num_samples: 64
+    max_seq_length: 1024
+
+recipe:
+  - name: "Qwen3_8_27B_W4A8_MLP_W8A8_Attn"
+    type: compressor
+    model: "@qwen3_8"
+    dataloader:
+      dataset: "@calib_data"
+      batch_size: 4
+      shuffle: true
+      pin_memory: true
+    algorithm:
+      type: GPTQ
+      wbits: 4
+      act_bits: 8
+      groupsize: -1
+      blocksize: 256
+      actorder: true
+      max_calib_samples: 64
+      save_backend: npu
+      layer_routing:
+        - patterns:
+            - "*.mlp.gate_proj"
+            - "*.mlp.up_proj"
+          wbits: 4
+        - patterns:
+            - "*.mlp.down_proj"
+            - "*.self_attn.*"
+          wbits: 8
+    ignore_layers:
+      - "model.visual.*"
+      - "model.language_model.embed_tokens"
+      - "model.language_model.layers.*.linear_attn.*"
+      - "lm_head"
+      - "mtp.*"
+    execution:
+      mode: streaming
+      chunk_size: 4
+      resume: true
+    saver:
+      type: StreamingHuggingFaceSaver
+      save_dir: "/mnt/slow/ylt/qwen_w4a8/qwen38_27b_w4a8"

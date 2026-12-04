@@ -16,6 +16,7 @@ NPUSlim v2 提供了多种业界领先的量化和稀疏化算法，支持 GPU�
 |------|--------|------|------|--------|------------|---------|
 | GPTQ | `GPTQ` | `gptq`, `GPTQStepwise` | 权重量化 | 2/3/4/8 | 是 | W4A16 高精度压缩 |
 | INT8Dynamic | `INT8Dynamic` | `INT8Dyn`, `int8_dyn` | 权重+激活量化 | 8 | 否（可选） | W8A8 部署、NPU 推理 |
+| FP4FP8ToInt4 | `FP4FP8ToInt4` | `FP8ToInt4`, `W4A8Convert` | 权重转换 | 4 | 否 | FP8/FP4 源 checkpoint → Ascend W4A8 |
 | QuIP | `QuIP` | `quip` | 权重量化 | 2/3/4/8 | 是 | W4A16 + 不相干性增强 |
 | SparseGPT | `SparseGPT` | `sparsegpt`, `sparse_gpt` | 稀疏化 | — | 是 | 2:4 结构化稀疏 / 非结构化稀疏 |
 

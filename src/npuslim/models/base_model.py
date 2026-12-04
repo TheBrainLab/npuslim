@@ -334,12 +334,22 @@ class BaseLLMModel(ABC):
         if "torch_dtype" in self.model_kwargs:
             extra_kwargs["torch_dtype"] = self.model_kwargs["torch_dtype"]
 
+        # transformers >=5.16 renamed PreTrainedModel.from_config to
+        # _from_config; auto classes still expose the public alias.
+        from_config = getattr(model_cls, "from_config", None) or getattr(
+            model_cls, "_from_config"
+        )
         with init_empty_weights():
-            self.empty_model = model_cls.from_config(
-                self.config,
-                trust_remote_code=trust_remote_code,
-                **extra_kwargs,
-            )
+            try:
+                self.empty_model = from_config(
+                    self.config,
+                    trust_remote_code=trust_remote_code,
+                    **extra_kwargs,
+                )
+            except TypeError as exc:
+                if "trust_remote_code" not in str(exc):
+                    raise
+                self.empty_model = from_config(self.config, **extra_kwargs)
         self.empty_model.eval()
         return self.empty_model
 
