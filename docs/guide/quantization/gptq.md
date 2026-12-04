@@ -194,6 +194,7 @@ recipe:
 | Qwen3 系列 | `Qwen3Model` / `Qwen3` | 支持所有 Qwen3 规模 |
 | OPT 系列 | `OPTModel` / `OPT` | Meta OPT 模型 |
 | GLM-5 | `GLM5` | GlmMoeDsa 架构 |
+| GLM-5.3-Flash | `GLM5Next` | Glm5Next：KDA + DSA 混合注意力、mHC、多模态 |
 
 ## ignore_layers 配置
 

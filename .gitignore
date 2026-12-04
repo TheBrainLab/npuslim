@@ -208,3 +208,20 @@ workspace
 # calibration data (large) and local backups
 dataset/c4/
 *.bak
+.omo/
+.trae/
+outputs_smoke/
+
+# personal notes (not for git, 0924)
+AGENTS.md
+# configs archive (backup only, not tracked)
+configs/glm5/gptq/_archived/
+# tiny configs & model weights（不跟踪，轻量验证用）
+configs/glm5/gptq/tiny/
+
+# GLM-5.3-Flash tiny probe configs (local paths, not tracked)
+configs/glm5_next/tiny/
+
+outputs_npu_glm53_w4a8/
+outputs_npu_itcalib/
+configs/local/

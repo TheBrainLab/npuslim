@@ -52,6 +52,7 @@ nav:
   - 部署与评估:
     - 模型部署: deployment/serving.md
     - 模型评估: deployment/evaluation.md
+    - DeepSeek-V4.1 A2 部署: deployment/deepseek-v41-a2.md
   - 插件生态:
     - 插件架构: plugins/plugin-architecture.md
     - vLLM 集成: plugins/vllm-integration.md
