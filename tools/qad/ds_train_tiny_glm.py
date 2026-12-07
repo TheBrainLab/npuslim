@@ -33,8 +33,9 @@ import numpy as np
 import torch
 import torch.distributed as dist
 
-sys.path.insert(0, f"{SHARED}/ylt/npuslim/src")
-sys.path.insert(0, f"{SHARED}/ylt/glm52-qad/precompute")
+# 用 Phase D 已参数化的路径，避免把 PYTHONPATH 盖回旧的 <SHARED>/ylt/npuslim
+sys.path.insert(0, NPUSLIM_SRC)
+sys.path.insert(0, f"{QAD_ROOT}/precompute")
 
 from npuslim.qad.teacher_cache import TeacherCache  # noqa: E402
 from npuslim.qad.kl_loss import kl_distill_loss    # noqa: E402
