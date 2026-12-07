@@ -9,9 +9,68 @@ Responsibilities:
 from __future__ import annotations
 
 import gc
+import importlib.util
+import os
 from typing import Any
 
 import torch
+from loguru import logger
+
+
+def _npu_available() -> bool:
+    """Whether ``torch.npu`` is registered and reports an available device."""
+    try:
+        return hasattr(torch, "npu") and torch.npu.is_available()
+    except Exception:  # pragma: no cover - defensive: broken driver
+        return False
+
+
+def _import_torch_npu() -> bool:
+    """Import ``torch_npu`` so it registers the ``npu`` backend.
+
+    Returns ``False`` (instead of raising) when the package is missing or the
+    runtime cannot be loaded, so callers keep the historical CPU fallback.
+    """
+    try:
+        import torch_npu  # noqa: F401
+    except Exception:
+        logger.debug("torch_npu is installed but could not be imported", exc_info=True)
+        return False
+    return True
+
+
+def _ensure_npu_backend() -> bool:
+    """Detect NPU hardware, importing ``torch_npu`` when it is not registered.
+
+    Some Ascend images set ``TORCH_DEVICE_BACKEND_AUTOLOAD=0``, which disables
+    PyTorch's on-demand backend loading.  ``torch_npu`` is then never imported,
+    ``hasattr(torch, "npu")`` stays ``False`` even on an NPU host, and every
+    placement decision silently falls back to CPU (10-100x slower for
+    quantization).  Importing the backend explicitly makes detection reflect
+    the hardware instead of an image env var.
+    """
+    if _npu_available():
+        return True
+    try:
+        spec = importlib.util.find_spec("torch_npu")
+    except (ImportError, ValueError):
+        # A partially-initialised module in sys.modules can make find_spec raise.
+        spec = None
+    if spec is None:
+        return False
+    if not _import_torch_npu():
+        return False
+    return _npu_available()
+
+
+def _looks_like_ascend_host() -> bool:
+    """Best-effort check for an Ascend runtime without importing ``torch_npu``."""
+    if os.environ.get("ASCEND_HOME_PATH") or os.environ.get("ASCEND_TOOLKIT_HOME"):
+        return True
+    return any(
+        os.path.exists(path)
+        for path in ("/dev/davinci0", "/dev/davinci_manager")
+    )
 
 
 class BackendHandler:
@@ -28,8 +87,16 @@ class BackendHandler:
 
     def __init__(self) -> None:
         # Immutable hardware detection
-        self._has_npu: bool = hasattr(torch, "npu") and torch.npu.is_available()
+        self._has_npu: bool = _ensure_npu_backend()
         self._has_cuda: bool = torch.cuda.is_available()
+
+        if not self._has_npu and not self._has_cuda and _looks_like_ascend_host():
+            logger.warning(
+                "Ascend runtime detected but torch.npu is unavailable: "
+                "quantization/inference will run on CPU (typically 10-100x "
+                "slower). Set TORCH_DEVICE_BACKEND_AUTOLOAD=1 or import "
+                "torch_npu before npuslim if this is unintended."
+            )
 
         # Cache the auto-detected name (never changes)
         self._detected_name: str = self._auto_detect()
