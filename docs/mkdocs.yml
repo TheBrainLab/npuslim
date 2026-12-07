@@ -40,6 +40,8 @@ nav:
       - GPTQ: guide/quantization/gptq.md
       - INT8 动态量化: guide/quantization/int8-dynamic.md
       - FP4/FP8→INT4: guide/quantization/fp4fp8-to-int4.md
+      - W4A8: guide/quantization/w4a8.md
+      - QAD: guide/quantization/qad.md
       - QuIP: guide/quantization/quip.md
       - SparseGPT: guide/quantization/sparsegpt.md
   - 内部机制:

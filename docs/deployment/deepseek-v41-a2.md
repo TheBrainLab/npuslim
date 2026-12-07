@@ -97,3 +97,10 @@ bash stop_all.sh
 - 官方未公布多模态精度，MMMU/OCRBench 评测属于补充工作；
 - `weight_scale` 被 vLLM 以 BF16 加载，官方参考产物也是 F32，部署前确认精度行为；
 - A2 专用镜像到货后应重新做加载和 VL 冒烟。
+
+## 8. 变更记录
+
+- 2026-12：在 A3 节点上完成 `g0_noshared` W4A8 产物核验（per-channel、
+  `group_size=0`、tensor 数与类型分布、index sha256）；A2 部署参数未变。
+  产物的运行时约束（`W4A8` 仅 per-channel、engram FP8 透传、MLA latent 保持
+  BF16）以 §4 为准。
