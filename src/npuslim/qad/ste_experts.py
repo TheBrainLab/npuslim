@@ -92,7 +92,12 @@ def _gather_full_from_shard(shard, ds_numel, ds_shape) -> torch.Tensor:
     else:
         world = dist.get_world_size()
     if world == 1:
-        full = shard[:ds_numel]
+        # ZeRO-3 world=1 时 shard 就是参数本体：必须拷贝。否则调用方
+        # （STEQwen3Experts._effective_all）的 in-place slab 写回会污染
+        # 参数存储，并把 CopySlices 图残留到下一个 step（表现为
+        # “Trying to backward through the graph a second time” / 重算
+        # metadata 不一致）。world>1 走 all_gather 新缓冲，无需拷贝。
+        full = shard[:ds_numel].clone()
     else:
         if shard.device.type == "npu":
             output = torch.empty(world * shard.numel(), dtype=shard.dtype, device=shard.device)
