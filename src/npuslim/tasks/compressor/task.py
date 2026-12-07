@@ -207,9 +207,18 @@ class CompressorTask(BaseTask):
 
         self._resolve_resume_support(algo, saver)
 
+        if not bh.has_npu and not bh.has_cuda:
+            logger.warning(
+                "[CompressorTask] No accelerator detected: "
+                f"tensor device={loader.tensor_device}, quantization will run "
+                "on CPU (typically 10-100x slower). On Ascend hosts check "
+                "torch_npu registration / TORCH_DEVICE_BACKEND_AUTOLOAD."
+            )
+
         logger.info(
             f"[CompressorTask] Starting: mode={self.mode}, "
-            f"chunks={chunk_count}, chunk_size={self.chunk_size}, device={loader.tensor_device}"
+            f"chunks={chunk_count}, chunk_size={self.chunk_size}, device={loader.tensor_device}, "
+            f"compute={bh.name}"
             + (", resume=on" if self.resume_enabled else "")
         )
 
