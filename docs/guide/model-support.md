@@ -166,6 +166,12 @@ resources:
 - 必须设置 `trust_remote_code: true`，因为模型使用了自定义代码
 - MoE 的 gate 模块自动跳过量化
 - MLA 投影层的量化需要特别关注精度影响
+- **GLM-5.3 部署版本要求（2026-12 实测）**：W4A8 产物需要 vLLM-Ascend **v0.32** /
+  `transformers >= 5.19`。v0.30（transformers 5.14.1）加载时会拒绝
+  `config.json` 中的 `layer_types=indexed_attention`（该字段是保存 config 时
+  派生的，源模型没有）；v0.32 可正常解析。
+- GLM-5.3 是**纯文本**模型（无 `vision_config` / `image_token_id`），MMMU 等
+  视觉评测不适用。
 
 ### 2.4 GLM-5.3-Flash（GLM5Next，多模态）
 
