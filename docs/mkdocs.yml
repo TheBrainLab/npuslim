@@ -53,6 +53,8 @@ nav:
     - 分布式执行: internals/distributed.md
   - 部署与评估:
     - 模型部署: deployment/serving.md
+    - 各模型部署实践: deployment/model-practices.md
+    - 模型运行时矩阵: deployment/model-runtime-matrix.md
     - 模型评估: deployment/evaluation.md
     - DeepSeek-V4.1 A2 部署: deployment/deepseek-v41-a2.md
   - 插件生态:

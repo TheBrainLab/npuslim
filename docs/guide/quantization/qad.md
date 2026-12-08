@@ -129,3 +129,17 @@ PYTHONPATH=src pytest -q tests/qad
 ```
 
 覆盖：STE 数值、LoRA 梯度、KL 语义、EP 派发、world=1 gather 拷贝等。
+
+## 9 环境依赖（参考）
+
+- 已验证组合：`torch 2.x` + `transformers 5.12 / 5.16.1` + `deepspeed 0.19.6` + `torch_npu`；
+- `deepspeed` 通常不在基础镜像内，需要把共享依赖目录加入 `PYTHONPATH`：
+
+  ```bash
+  export PYTHONPATH=<shared>/qad_deps/pkg:$PYTHONPATH
+  ```
+
+- 训练脚本依赖 `NPUSLIM_SRC` / `QAD_ROOT` 指向实际源码与 teacher cache 目录；
+- `activation checkpoint` 在 ZeRO-3 `world==1` 下已可用（需包含 `world==1` gather
+  修复的版本）；
+- 具体镜像 tag、容器名、venv 路径属于环境细节，不随仓库发布。
