@@ -1,0 +1,70 @@
+{
+  "additional-config": {
+    "ascend_compilation_config": {
+      "enable_npugraph_ex": true,
+      "enable_static_kernel": false
+    },
+    "enable_cpu_binding": true,
+    "enable_fused_mc2": 0,
+    "multistream_overlap_shared_expert": true,
+    "weight_nz_mode": 2
+  },
+  "async-scheduling": true,
+  "block-size": 128,
+  "compilation-config": {
+    "cudagraph_capture_sizes": [
+      1,
+      6
+    ],
+    "cudagraph_mode": "FULL_DECODE_ONLY"
+  },
+  "distributed-executor-backend": "mp",
+  "dtype": "bfloat16",
+  "enable-auto-tool-choice": true,
+  "enable-chunked-prefill": true,
+  "enable-expert-parallel": true,
+  "enable-prefix-caching": true,
+  "engram-config": {
+    "cpu_offload": true,
+    "dp_shared_memory": false
+  },
+  "gpu-memory-utilization": 0.88,
+  "host": "127.0.0.1",
+  "kv-cache-dtype": "bfloat16",
+  "limit-mm-per-prompt": {
+    "image": 0
+  },
+  "max-model-len": 1048576,
+  "max-num-batched-tokens": 8192,
+  "max-num-seqs": 1,
+  "model": "/m",
+  "model-loader-extra-config": {
+    "enable_multithread_load": true,
+    "num_threads": 128
+  },
+  "port": 41428,
+  "profiler-config": {
+    "delay_iterations": 4,
+    "ignore_frontend": true,
+    "max_iterations": 8,
+    "profiler": "torch",
+    "torch_profiler_dir": "/tmp/p",
+    "torch_profiler_with_memory": false,
+    "torch_profiler_with_stack": false
+  },
+  "quantization": "ascend",
+  "reasoning-parser": "deepseek_v41",
+  "safetensors-load-strategy": "lazy",
+  "served-model-name": "d7-local",
+  "speculative-config": {
+    "draft_sample_method": "greedy",
+    "enforce_eager": false,
+    "method": "dspark",
+    "num_speculative_tokens": 5,
+    "rejection_sample_method": "standard"
+  },
+  "tensor-parallel-size": 8,
+  "tokenizer-mode": "deepseek_v41",
+  "tool-call-parser": "deepseek_v41",
+  "worker-extension-cls": ""
+}
