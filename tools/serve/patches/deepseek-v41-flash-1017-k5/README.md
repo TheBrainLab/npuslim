@@ -11,7 +11,25 @@ This directory archives the optimization source for the validated 1017 K5 config
 
 [sources.json](sources.json) records the source SHA-256 values and relative runtime destinations. The vLLM and vLLM Ascend overlays are complete source files for the reference runtime. Where noted in the manifest, the published file adds a single attribution comment to the verified source. The grouped-matmul SDK source pins describe unmodified dependencies in the reference CANN tree.
 
-This is a source package for review and integration. It relies on a compatible CANN and TorchNPU stack, the matching vLLM and vLLM Ascend runtime, model weights, and built operator packages. The reference configuration also used registered HcPre, QLI, and WQ-B static operator packages and a compiled cache. The original eight-device validation applies to that assembled stack. This directory carries source only, without service launch files, benchmark clients, model weights, compiled operators or caches.
+This is a source package for review and integration. It relies on a compatible CANN and TorchNPU stack, the matching vLLM and vLLM Ascend runtime, model weights, and built operator packages. The reference configuration also used registered HcPre, QLI, and WQ-B static operator packages and a compiled cache. The original eight-device validation applies to that assembled stack. The source manifest covers the runtime files. The AA v3 benchmark client uses an already running service.
+
+## AA v3 speed measurement
+
+Run [benchmark_aa_v3.py](benchmark_aa_v3.py) against a dedicated, idle 1017 K5 service. The client resets its prefix cache and sends one streaming request with no generation warmup or retries. Provide the original frozen request JSON and its expected SHA-256 from your benchmark inputs. Use the same bytes and model alias for each comparison. The request includes the 10,033-native-token prompt, seed 20271023, max reasoning, and a 65,536-token cap. Set `OPENAI_API_KEY` if the service requires authentication.
+
+```bash
+python3 benchmark_aa_v3.py \
+  --base-url http://127.0.0.1:8000 \
+  --request /path/to/frozen-aa-v3-request.json \
+  --request-sha256 "$AA_V3_REQUEST_SHA256" \
+  --output-dir ./aa-v3-result
+```
+
+The client requires a natural stop and checks the SSE usage against the service metrics. It saves the SSE stream, line timings, and Prometheus snapshots in the output directory. These artifacts can contain generated text.
+
+- `aa_v3_output_tokens_per_second` divides native completion tokens by the time from request start to the last generated SSE content, including TTFT.
+- `server_ms_per_draft_round_proxy` divides server decode time by the observed draft-round count. This estimates the mean for the natural request. Matched-workload device replay is required to measure physical verify-round latency.
+- `aal` divides accepted draft tokens by draft rounds. `output_tokens_per_round_including_bonus` includes the target token.
 
 ## Attribution
 
