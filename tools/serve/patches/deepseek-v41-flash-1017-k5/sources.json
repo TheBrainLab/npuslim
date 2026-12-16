@@ -1,0 +1,346 @@
+{
+  "reference": {
+    "hardware": "Ascend 910C, tensor parallel size 8",
+    "model": "DeepSeek-V4.1-Flash-1017 (W4A8)",
+    "runtime": "vLLM and vLLM Ascend 0.32.0-derived",
+    "speculation": "DSpark, five candidate tokens"
+  },
+  "files": {
+    "kernels/dense/bf16_nd_tail.asc": {
+      "sha256": "f09d0676393a6fec15a236961f1ce413f61794e6af2392ed2e95a0d6acdc8db8",
+      "verified_source_sha256": "f09d0676393a6fec15a236961f1ce413f61794e6af2392ed2e95a0d6acdc8db8"
+    },
+    "kernels/gmm1/grouped_matmul_swiglu_quant_v2.cpp": {
+      "sha256": "79f256386bf619f7a48964de4736b174a4cf3c1ace8059e1687605191f5560a1",
+      "verified_source_sha256": "79f256386bf619f7a48964de4736b174a4cf3c1ace8059e1687605191f5560a1"
+    },
+    "kernels/gmm1/grouped_matmul_swiglu_quant_v2_a8w4_msd_mid.h": {
+      "sha256": "c5b866c0b0f77d4499f5a7b96c88c3e11299e09615f6fee67813ce6670dccb37",
+      "verified_source_sha256": "c5b866c0b0f77d4499f5a7b96c88c3e11299e09615f6fee67813ce6670dccb37"
+    },
+    "kernels/gmm1/grouped_matmul_swiglu_quant_v2_a8w4_msd_pipeline.h": {
+      "sha256": "b628a64277a9d3316689ce18ea7b4a2a6c171664d0faad4ffa2ee43eaedaabd1",
+      "verified_source_sha256": "b628a64277a9d3316689ce18ea7b4a2a6c171664d0faad4ffa2ee43eaedaabd1"
+    },
+    "kernels/gmm1/grouped_matmul_swiglu_quant_v2_a8w4_msd_post.h": {
+      "sha256": "a1a435de78eaa2973032d6a7800e7bc471e5479a034b07df116c8bfeb875e1c3",
+      "verified_source_sha256": "a1a435de78eaa2973032d6a7800e7bc471e5479a034b07df116c8bfeb875e1c3"
+    },
+    "kernels/gmm1/paired_block.hpp": {
+      "sha256": "e53f58b1a31054da36e9e9d2b65710a8e35b1d9bbd0ff011c06e18fba055c1c3",
+      "verified_source_sha256": "e53f58b1a31054da36e9e9d2b65710a8e35b1d9bbd0ff011c06e18fba055c1c3"
+    },
+    "kernels/gmm2/grouped_matmul.cpp": {
+      "sha256": "19cb8cef38c3f0d95e0e3d07f35f0a16340b9388932e4dbf85838d81ababec2a",
+      "verified_source_sha256": "19cb8cef38c3f0d95e0e3d07f35f0a16340b9388932e4dbf85838d81ababec2a"
+    },
+    "kernels/gmm2/grouped_matmul_antiquant_a8w4_msd.h": {
+      "sha256": "3682589695d8870be7f49366f4e678ee881425f766db77033b219652ec1f2bcd",
+      "verified_source_sha256": "3682589695d8870be7f49366f4e678ee881425f766db77033b219652ec1f2bcd"
+    },
+    "kernels/gmm2/reader.hpp": {
+      "sha256": "e53f58b1a31054da36e9e9d2b65710a8e35b1d9bbd0ff011c06e18fba055c1c3",
+      "verified_source_sha256": "e53f58b1a31054da36e9e9d2b65710a8e35b1d9bbd0ff011c06e18fba055c1c3"
+    },
+    "kernels/qli/priority_sort.asc": {
+      "sha256": "b849553eca4e05cc82ed04304e3e2e503c59de5bcab8aea1db61c6ca85f3d977",
+      "verified_source_sha256": "b849553eca4e05cc82ed04304e3e2e503c59de5bcab8aea1db61c6ca85f3d977"
+    },
+    "kernels/wo_a/mk128.asc": {
+      "sha256": "d8c66bdcfb671b485441aef11d46b51f88a908744fd3fa91f21583ff30d80bc0",
+      "verified_source_sha256": "d8c66bdcfb671b485441aef11d46b51f88a908744fd3fa91f21583ff30d80bc0"
+    },
+    "kernels/wo_b/bf16_tail.asc": {
+      "sha256": "c47847a34315c24fab7b643f68796f085f50dd8e66f0c9da13bfd0ee8a48bd01",
+      "verified_source_sha256": "c47847a34315c24fab7b643f68796f085f50dd8e66f0c9da13bfd0ee8a48bd01"
+    },
+    "kernels/wq_b/accumulator_rope.asc": {
+      "sha256": "3c1177d3e70f5aae4dc961a1173502af4a232648dcc42f23f8e298c18a1d6859",
+      "verified_source_sha256": "3c1177d3e70f5aae4dc961a1173502af4a232648dcc42f23f8e298c18a1d6859"
+    },
+    "overlays/support/compare_deepseek_gmm2_control_elf.py": {
+      "sha256": "7f20b5c4f38db89653a19eb680a0f0f854707a3cc916c4cbea65c3fa14654da3",
+      "verified_source_sha256": "7f20b5c4f38db89653a19eb680a0f0f854707a3cc916c4cbea65c3fa14654da3",
+      "runtime_path": "lib/compare_deepseek_gmm2_control_elf.py"
+    },
+    "overlays/support/deepseek_native_norm_quant.py": {
+      "sha256": "e1bc65d18bcef01048b294b14d46beb9978cb18255f4dc314af72d535bdaf542",
+      "verified_source_sha256": "e1bc65d18bcef01048b294b14d46beb9978cb18255f4dc314af72d535bdaf542",
+      "runtime_path": "lib/deepseek_native_norm_quant.py"
+    },
+    "overlays/support/indexer_replication_audit.py": {
+      "sha256": "9291c33f549a86773a477589542d62baa1b42ca7f603e8e7d6fa2fa52365c36f",
+      "verified_source_sha256": "9291c33f549a86773a477589542d62baa1b42ca7f603e8e7d6fa2fa52365c36f",
+      "runtime_path": "lib/indexer_replication_audit.py"
+    },
+    "overlays/support/local_moe_split.py": {
+      "sha256": "325132317f6b6d07d78f524fb839fb9adf3634fd558dd86c1e17205c06ff257c",
+      "verified_source_sha256": "325132317f6b6d07d78f524fb839fb9adf3634fd558dd86c1e17205c06ff257c",
+      "runtime_path": "lib/local_moe_split.py"
+    },
+    "overlays/support/native_query_partition.py": {
+      "sha256": "9f184f5f6a5ac6b6c2fda0118ae72ce40506a2165dea02a5fb49ab99e0ae884e",
+      "verified_source_sha256": "9f184f5f6a5ac6b6c2fda0118ae72ce40506a2165dea02a5fb49ab99e0ae884e",
+      "runtime_path": "lib/native_query_partition.py"
+    },
+    "overlays/support/native_static_package.py": {
+      "sha256": "7c271c1555732ac82acdca04c6911992e8b2d8dc2b771a364760619c67718595",
+      "verified_source_sha256": "7c271c1555732ac82acdca04c6911992e8b2d8dc2b771a364760619c67718595",
+      "runtime_path": "lib/native_static_package.py"
+    },
+    "overlays/support/runtime_deepseek_hc_attention_overlap.py": {
+      "sha256": "2919c00558caff5d098aea1d1c85b1c1af1eca94706cb12ebcb2229fa6ef583f",
+      "verified_source_sha256": "2919c00558caff5d098aea1d1c85b1c1af1eca94706cb12ebcb2229fa6ef583f",
+      "runtime_path": "lib/runtime_deepseek_hc_attention_overlap.py"
+    },
+    "overlays/support/runtime_deepseek_hc_ffn_overlap.py": {
+      "sha256": "053518bf0a5a36b2feed95ddc056b1c3ec0ccec22cebab1911e4723afa9f9183",
+      "verified_source_sha256": "053518bf0a5a36b2feed95ddc056b1c3ec0ccec22cebab1911e4723afa9f9183",
+      "runtime_path": "lib/runtime_deepseek_hc_ffn_overlap.py"
+    },
+    "overlays/support/runtime_deepseek_hc_native_precision.py": {
+      "sha256": "d32ce7b12fbddf1fc649c5391260b34c5664a4dfd84dc04c565e562d95c07fb3",
+      "verified_source_sha256": "d32ce7b12fbddf1fc649c5391260b34c5664a4dfd84dc04c565e562d95c07fb3",
+      "runtime_path": "lib/runtime_deepseek_hc_native_precision.py"
+    },
+    "overlays/support/runtime_deepseek_hc_overlap.py": {
+      "sha256": "188d5c212da5541d2152fb4213aaefb4cdfd21ff2378a6c37d58c540bcf43bad",
+      "verified_source_sha256": "188d5c212da5541d2152fb4213aaefb4cdfd21ff2378a6c37d58c540bcf43bad",
+      "runtime_path": "lib/runtime_deepseek_hc_overlap.py"
+    },
+    "overlays/support/runtime_deepseek_hc_vector.py": {
+      "sha256": "d1761dd954a42a487bc9e3f2518db9597df9e758dbe194e6a9413926a8c775cc",
+      "verified_source_sha256": "d1761dd954a42a487bc9e3f2518db9597df9e758dbe194e6a9413926a8c775cc",
+      "runtime_path": "lib/runtime_deepseek_hc_vector.py"
+    },
+    "overlays/support/runtime_deepseek_norm_quant.py": {
+      "sha256": "551508650e541977a35d9f278fcaabd2baa286ae9951ea057e2e47971932635b",
+      "verified_source_sha256": "551508650e541977a35d9f278fcaabd2baa286ae9951ea057e2e47971932635b",
+      "runtime_path": "lib/runtime_deepseek_norm_quant.py"
+    },
+    "overlays/support/runtime_deepseek_packed_output.py": {
+      "sha256": "7b44ca39457a2eb9df704e81eedc445796f241431cdc5b2cc1572960b6612881",
+      "verified_source_sha256": "7b44ca39457a2eb9df704e81eedc445796f241431cdc5b2cc1572960b6612881",
+      "runtime_path": "lib/runtime_deepseek_packed_output.py"
+    },
+    "overlays/support/runtime_deepseek_shared_hc.py": {
+      "sha256": "1fbcd7cfb21bb5350d4568d70fb37a48d802fdbd70c3e2483be3271176397d5c",
+      "verified_source_sha256": "1fbcd7cfb21bb5350d4568d70fb37a48d802fdbd70c3e2483be3271176397d5c",
+      "runtime_path": "lib/runtime_deepseek_shared_hc.py"
+    },
+    "overlays/support/small_cache_rows.py": {
+      "sha256": "5ca014ea85e7766a12160715d7bb4010a2c11f9009313a5656c615177317f367",
+      "verified_source_sha256": "5ca014ea85e7766a12160715d7bb4010a2c11f9009313a5656c615177317f367",
+      "runtime_path": "lib/small_cache_rows.py"
+    },
+    "overlays/support/wo_a_layout.py": {
+      "sha256": "153927d7c41404db970dbc07cb74bfe414863ae4177fefb432b94ccc15d4cba0",
+      "verified_source_sha256": "153927d7c41404db970dbc07cb74bfe414863ae4177fefb432b94ccc15d4cba0",
+      "runtime_path": "lib/wo_a_layout.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ascend_forward_context.py": {
+      "sha256": "ba20b15a69025bdcc51b7fcd8e71810c9d92ee5fc0f04fd9bb567515e68cc853",
+      "verified_source_sha256": "9957dd3b577c723658671a51a574e15e04a06a0ba62274348ec6fe790c32a157",
+      "runtime_path": "vllm-ascend/vllm_ascend/ascend_forward_context.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/attention/dsa_v1.py": {
+      "sha256": "39f40e0cb916117d707dfa316862b63f5e7a45ee1df289b4310d1a8591d12ffa",
+      "verified_source_sha256": "16d26b12d5567ab861bbd3f904b547e7fe1f6368e5ba41af55a6adf7d00db66f",
+      "runtime_path": "vllm-ascend/vllm_ascend/attention/dsa_v1.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/attention/dsa_v41.py": {
+      "sha256": "ae1e74ae1231a6a9bf19ffb5d5e237e5fea9611e5f7b449ba8035d7072c44403",
+      "verified_source_sha256": "d102c13e017dff1e7ca4901682b125fcb2e9eefa9661036ed21d0d584a20bc8a",
+      "runtime_path": "vllm-ascend/vllm_ascend/attention/dsa_v41.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/fastest_speed_projection_032.py": {
+      "sha256": "58a5095740baa619811a4c7e0d71891fa78ef59998084565763bc2564699417d",
+      "verified_source_sha256": "58a5095740baa619811a4c7e0d71891fa78ef59998084565763bc2564699417d",
+      "runtime_path": "vllm-ascend/vllm_ascend/fastest_speed_projection_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/models/deepseek_v41/engram/layer.py": {
+      "sha256": "b9af9258e99a5fb23d15f726ff4986c648a21a213c3327988d3b393e117d1ab2",
+      "verified_source_sha256": "543ccec944121c0014b6cb8b8518b3b074469a5bea178098378975d0799f25a4",
+      "runtime_path": "vllm-ascend/vllm_ascend/models/deepseek_v41/engram/layer.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/models/deepseek_v41/indexer.py": {
+      "sha256": "5c343f638d0fc6f1db1bbd66b14283d43ed73c83a911d0e19ef8dec12941c5a2",
+      "verified_source_sha256": "2fbb1848240c61860b9fd63619ae21e14e6c2b4a41ad709075fbb2920a631625",
+      "runtime_path": "vllm-ascend/vllm_ascend/models/deepseek_v41/indexer.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/models/deepseek_v41/model.py": {
+      "sha256": "946c077e1fcf15bba7f0de1e3ba733ddb76f9bf794acaa7892a44a96e870beb7",
+      "verified_source_sha256": "64fc7511795e65e408f29d97228d7bc1f63a40a7909d31fc43e41b7b4b205ca3",
+      "runtime_path": "vllm-ascend/vllm_ascend/models/deepseek_v41/model.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/fused_moe/fused_moe.py": {
+      "sha256": "3388ec4a591ae6b506d8f9c5e88cbc4fab4e91a6d0e2169a011a85b6be01fe4e",
+      "verified_source_sha256": "50b67b138fdd9aace3ad85685b1809f64395517a0802bbaeb013c980daf8faf6",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/fused_moe/fused_moe.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/fused_moe/prepare_finalize.py": {
+      "sha256": "6f6b8129710a756fb2777f1f10d39f103a09ce3a0fbd7acc4cddd13c21609c9d",
+      "verified_source_sha256": "9746a9d9a9b2b22d081f59ad4364e9a9cc7641af6e59dbb51d53c46bfd0dbbad",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/fused_moe/prepare_finalize.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/fused_moe/token_dispatcher.py": {
+      "sha256": "71439df5fcb0817128e8313198efccef22cf44fc24f44ea9910329df1df63488",
+      "verified_source_sha256": "0d03156f7a9351f7a0a336d4db24bdc6c0906767b985e996bd7333bfdeb4e22e",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/fused_moe/token_dispatcher.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/linear.py": {
+      "sha256": "a7b4de659c0e177d12a1b740171bbb5673aa334294e796212c54aeec3f75b27f",
+      "verified_source_sha256": "490932c079d48b7a17a69878b9a02884898204477ec6d047fa35e048fc60d06b",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/linear.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/rope_dsv4.py": {
+      "sha256": "b8c18df3ae1dba3cb9c5d6ba4ea9e634700fe9bf8e149ebb52c34c58b1e9738e",
+      "verified_source_sha256": "b90f669dc772faee40ddb24aa622c6bc9ed88dd9de054554e7e9505b65f62048",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/rope_dsv4.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/ttr_bf16_cube_client.py": {
+      "sha256": "290d936918d9a369167db169529c5fdba534c7148653b9a67e6a49b74dcee4cf",
+      "verified_source_sha256": "290d936918d9a369167db169529c5fdba534c7148653b9a67e6a49b74dcee4cf",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/ttr_bf16_cube_client.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/ttr_dense_gemm_runtime.py": {
+      "sha256": "5a84e386634536844d8664ece841a9bf45e96f526fdfd9a6522bc7d49a2247d3",
+      "verified_source_sha256": "5a84e386634536844d8664ece841a9bf45e96f526fdfd9a6522bc7d49a2247d3",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/ttr_dense_gemm_runtime.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/ttr_dense_nd_client.py": {
+      "sha256": "851aa8f4460d75e47c456ecc9d89a958b2df3629659482442cd4720c6d9f1563",
+      "verified_source_sha256": "851aa8f4460d75e47c456ecc9d89a958b2df3629659482442cd4720c6d9f1563",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/ttr_dense_nd_client.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/ttr_dense_nd_tail_client.py": {
+      "sha256": "4236c577a4b84e18c557056d2bcef0be283ded925dd5d21c7097613e2ff83596",
+      "verified_source_sha256": "4236c577a4b84e18c557056d2bcef0be283ded925dd5d21c7097613e2ff83596",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/ttr_dense_nd_tail_client.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/ttr_dense_nd_tail_unique_client.py": {
+      "sha256": "b1dce615dd5b47126f9d77b01fd02dfb118f02bbe8305b148e32cc4cd0940cfc",
+      "verified_source_sha256": "b1dce615dd5b47126f9d77b01fd02dfb118f02bbe8305b148e32cc4cd0940cfc",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/ttr_dense_nd_tail_unique_client.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/ttr_wo_b_dispatch.py": {
+      "sha256": "1ca58f2528dbb97b6ddec1b4c8464999e915a737bbfa4ac2305b694007613d55",
+      "verified_source_sha256": "1ca58f2528dbb97b6ddec1b4c8464999e915a737bbfa4ac2305b694007613d55",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/ttr_wo_b_dispatch.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/ttr_wo_b_postload.py": {
+      "sha256": "78ce499637ea23b4817ab61902ab2b19d7eb2083381ebccb8ec9148d0bd1eca5",
+      "verified_source_sha256": "78ce499637ea23b4817ab61902ab2b19d7eb2083381ebccb8ec9148d0bd1eca5",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/ttr_wo_b_postload.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ops/vocab_parallel_embedding.py": {
+      "sha256": "bbe7c7bba807546f1003e8990aac8de5b6a4a979a02bfa66152af3e703d7c528",
+      "verified_source_sha256": "62d58ad70bcef940f0547499ee15b56d574a2a6212f482ce1e81c8618c1becf8",
+      "runtime_path": "vllm-ascend/vllm_ascend/ops/vocab_parallel_embedding.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_aiv_native_sort_client_032.py": {
+      "sha256": "045d91fcc937211fa333e631ae3b896d212092d442236a7fa70bffd3924f05e3",
+      "verified_source_sha256": "045d91fcc937211fa333e631ae3b896d212092d442236a7fa70bffd3924f05e3",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_aiv_native_sort_client_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_aiv_sort_runtime_032.py": {
+      "sha256": "c295480f6c55cfc4f32b113501e4a15378bdfb4882689ecedc696ae3f597d5f3",
+      "verified_source_sha256": "c295480f6c55cfc4f32b113501e4a15378bdfb4882689ecedc696ae3f597d5f3",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_aiv_sort_runtime_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_graph_blocks_032.py": {
+      "sha256": "ede4734ef217c2e8b5425da03ddc60fd35e4271f38b2fa7892039d6e1f1c6099",
+      "verified_source_sha256": "ede4734ef217c2e8b5425da03ddc60fd35e4271f38b2fa7892039d6e1f1c6099",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_graph_blocks_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_graph_frame_032.py": {
+      "sha256": "c22955f988393877a8166e5ad2ac572162c1158cb5f37ff2bfe7870975f4cb8b",
+      "verified_source_sha256": "c22955f988393877a8166e5ad2ac572162c1158cb5f37ff2bfe7870975f4cb8b",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_graph_frame_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_graph_guard_032.py": {
+      "sha256": "761dfebac1e68888f2b000d5288e737d32c5df992549b64b7c605eeaca33e8c6",
+      "verified_source_sha256": "761dfebac1e68888f2b000d5288e737d32c5df992549b64b7c605eeaca33e8c6",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_graph_guard_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_graph_owner_032.py": {
+      "sha256": "32570a9c11140356e684335149c1e9f3639b05b434b6bd48546209d5e3f03395",
+      "verified_source_sha256": "32570a9c11140356e684335149c1e9f3639b05b434b6bd48546209d5e3f03395",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_graph_owner_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_graph_runtime_032.py": {
+      "sha256": "5c16384cce369ae8f5a33836aaa7c087fbb4061f37680e330746553dbce47764",
+      "verified_source_sha256": "5c16384cce369ae8f5a33836aaa7c087fbb4061f37680e330746553dbce47764",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_graph_runtime_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_long_kernels_032.py": {
+      "sha256": "5585bbb0eb971308b91aced6c0fcd26b1d6d59b4cebf25e6ae1110527c2255ec",
+      "verified_source_sha256": "5585bbb0eb971308b91aced6c0fcd26b1d6d59b4cebf25e6ae1110527c2255ec",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_long_kernels_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/qli_long_upstream_032.py": {
+      "sha256": "fd29c8b6aa8a1445690d6735efdcc0553b71d9b3cc13691f3b3f22cf618ba90a",
+      "verified_source_sha256": "fd29c8b6aa8a1445690d6735efdcc0553b71d9b3cc13691f3b3f22cf618ba90a",
+      "runtime_path": "vllm-ascend/vllm_ascend/qli_long_upstream_032.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/speed_ablation_probe.py": {
+      "sha256": "f77f40488371e6e57b88d9db52ee61f04426f5b4d1d03cf494d2b08a4460c39e",
+      "verified_source_sha256": "f77f40488371e6e57b88d9db52ee61f04426f5b4d1d03cf494d2b08a4460c39e",
+      "runtime_path": "vllm-ascend/vllm_ascend/speed_ablation_probe.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/ttr_wqb_dynamic.py": {
+      "sha256": "881b251c884365557acfc3a48d2d3d34233d25bc5374632f6c2c8d68e742af9b",
+      "verified_source_sha256": "881b251c884365557acfc3a48d2d3d34233d25bc5374632f6c2c8d68e742af9b",
+      "runtime_path": "vllm-ascend/vllm_ascend/ttr_wqb_dynamic.py"
+    },
+    "overlays/vllm-ascend/vllm_ascend/worker/worker.py": {
+      "sha256": "33dffccd01f80dc529b5d5d7544e097e22687701ba684558a6611a60e1fd3a9f",
+      "verified_source_sha256": "c4ede507ebd7b12de43cc3f068f2b563b798a6a8ba49fb4e5fb81a267c38c6f5",
+      "runtime_path": "vllm-ascend/vllm_ascend/worker/worker.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm-ascend/vllm_ascend/wqb_static_witness.py": {
+      "sha256": "e9113ab257cffce89c4760a8e3fed1fcb3c9389421e73e08ce09608e273fb2e4",
+      "verified_source_sha256": "e9113ab257cffce89c4760a8e3fed1fcb3c9389421e73e08ce09608e273fb2e4",
+      "runtime_path": "vllm-ascend/vllm_ascend/wqb_static_witness.py"
+    },
+    "overlays/vllm/vllm/v1/worker/gpu/cudagraph_utils.py": {
+      "sha256": "265b837b79bec6db72dfa88552e2464b3be37adf3ff771fb1f60fbd1ae234a87",
+      "verified_source_sha256": "210bf80045ccec36b83f900c072d0ee9332d899a9976e0b90e243284ad12c919",
+      "runtime_path": "vllm/vllm/v1/worker/gpu/cudagraph_utils.py",
+      "publication_change": "Attribution comment only"
+    },
+    "overlays/vllm/vllm/v1/worker/gpu/model_runner.py": {
+      "sha256": "f9ffa5ea012e4763d5d58e881c1128007004dbdf0e5584fa9bc28c61a49ee625",
+      "verified_source_sha256": "420a0f965057b2eeb3c37ed5b7dc808b027edd3ee6911965c4f60a5a128ac976",
+      "runtime_path": "vllm/vllm/v1/worker/gpu/model_runner.py",
+      "publication_change": "Attribution comment only"
+    }
+  },
+  "grouped_matmul_sdk_source_pins": {
+    "gmm1": {
+      "grouped_matmul_swiglu_quant_v2_a8w4_msd_pre.h": "b87eda2542700e1800412f9775360552b5c6ae6e38e2afcbd77da677d60f8332",
+      "grouped_matmul_swiglu_quant_v2_utils.h": "114eb710ba0a4f51e718a9e229b1e90c9b4ebdb41b50ebca88c9c7a8ddcf7039"
+    },
+    "gmm2": {
+      "grouped_matmul_antiquant_a8w4_msd_pre.h": "3b1f23218f64b7c467d324b37ff53eb226594508104b70fabee2193c4812a85c",
+      "grouped_matmul_kernel.h": "904a8e8df4325a44c32a5f60b7f9bcc3ce345bb3c5520a10ec16af4e4f159dc1",
+      "grouped_matmul_antiquant_a8w4_msd_pre_nz.h": "734becb747cb2d0f735fa6d3d14e89c8b66deafbe2fc866a5400cc6a773b12cd",
+      "grouped_matmul_autotiling_a8w4.h": "7784961c9fe5dbe0e65e82ce6cc6ae78d23a01f7842821a21c01554f41fd14e5",
+      "grouped_matmul_antiquant_a8w4_msd_new.h": "390f645f320cb72231cdb6a81f81911acd5a24ae313161ebe6853ce54c967873",
+      "grouped_matmul_tiling_key.h": "f0f0c981b98bf96e06a92019b68903dc5a95be280fa875be6db8c9648d50e5a7"
+    }
+  }
+}
