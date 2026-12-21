@@ -1,0 +1,93 @@
+{
+  "reference_release": "1017-K5-910C-integrated-20261215-r1",
+  "artifact_sha256": {
+    "elf": "8e1f819def4955080ed281d6c1e369828e39885d449b28f4836665941d08d0c3",
+    "registration": "52ae0952c2ae9d8587565127f2686962e3f626fd2c226c84114f0a2211632a3d"
+  },
+  "sources": {
+    "kernel/arch22/a2_a3_copy_helpers.hpp": {
+      "verified_source_sha256": "7fa39570ac055f061c1a678e18fc00aed8b4573b3eec8a8f885cdbc0aaf88d5e",
+      "published_sha256": "7fa39570ac055f061c1a678e18fc00aed8b4573b3eec8a8f885cdbc0aaf88d5e"
+    },
+    "kernel/arch22/mega_moe.cpp": {
+      "verified_source_sha256": "d953655f31db39a85fefe8421740f605b020200771b9d6d91e56e29b1d7d07fd",
+      "published_sha256": "d953655f31db39a85fefe8421740f605b020200771b9d6d91e56e29b1d7d07fd"
+    },
+    "kernel/arch22/mega_moe_arch22.h": {
+      "verified_source_sha256": "0f7e3932b0e2c628a67f51db35d5e073c52054305b852c83df23413eac5e6ebf",
+      "published_sha256": "0f7e3932b0e2c628a67f51db35d5e073c52054305b852c83df23413eac5e6ebf"
+    },
+    "kernel/arch22/mega_moe_kernel_a3.hpp": {
+      "verified_source_sha256": "f132949639f174d98a769e75c4a749ea8ff4e22d1db76a573e5af22545a4818a",
+      "published_sha256": "f132949639f174d98a769e75c4a749ea8ff4e22d1db76a573e5af22545a4818a"
+    },
+    "kernel/arch22/mega_moe_kernel_a3_dedup.hpp": {
+      "verified_source_sha256": "2cdd24f940747c1adafc8d1429a122545ba461c0036cf40292a9770436e84d83",
+      "published_sha256": "2cdd24f940747c1adafc8d1429a122545ba461c0036cf40292a9770436e84d83"
+    },
+    "kernel/arch22/moe_permute_prologue/moe_permute_prologue.hpp": {
+      "verified_source_sha256": "18e7f7e322faea79ba8dd4027540de441ea7a9b1f8de576dbbe292f3cea3d1e2",
+      "published_sha256": "18e7f7e322faea79ba8dd4027540de441ea7a9b1f8de576dbbe292f3cea3d1e2"
+    },
+    "kernel/arch22/unpermute/mc2_mega_moe_moe_token_unpermute.h": {
+      "verified_source_sha256": "f7792fad8c67faa80f89ab49ca4f69844354d23734ed3958de8f1d140f0d5ce9",
+      "published_sha256": "f7792fad8c67faa80f89ab49ca4f69844354d23734ed3958de8f1d140f0d5ce9"
+    },
+    "kernel/arch22/utils/block_epilogue_w4a8post_pertoken_dedup.hpp": {
+      "verified_source_sha256": "36ad053823d57d7357f918f52ac57b5de4bcb694d98d61608b4b5277a7c5cdcc",
+      "published_sha256": "36ad053823d57d7357f918f52ac57b5de4bcb694d98d61608b4b5277a7c5cdcc"
+    },
+    "kernel/arch22/utils/block_epilogue_w4a8post_pertoken_swiglu.hpp": {
+      "verified_source_sha256": "07817b68e52aafeadbdc255d820a88c9fdd27bc7311acf553b7bd0ae453617e7",
+      "published_sha256": "07817b68e52aafeadbdc255d820a88c9fdd27bc7311acf553b7bd0ae453617e7"
+    },
+    "kernel/arch22/utils/block_mmad_w4a4.hpp": {
+      "verified_source_sha256": "916c5ef77c33a049000911cdf7a42c98b180d137568f918cc8f87541fbf325d3",
+      "published_sha256": "916c5ef77c33a049000911cdf7a42c98b180d137568f918cc8f87541fbf325d3"
+    },
+    "kernel/compile-cap4.sh": {
+      "verified_source_sha256": "9682a9cf9da0af9d290296f9c9a45fa1a23919371b8e1a859465fdb46ccf0473",
+      "published_sha256": "9682a9cf9da0af9d290296f9c9a45fa1a23919371b8e1a859465fdb46ccf0473"
+    },
+    "runtime/vllm_ascend/mega_native_mc2_032.py": {
+      "verified_source_sha256": "26f6983ba07a41af5973fde86b16bfe84336531d349fa0ad229d09917fe32ef2",
+      "published_sha256": "26f6983ba07a41af5973fde86b16bfe84336531d349fa0ad229d09917fe32ef2"
+    },
+    "runtime/vllm_ascend/mega_native_weights_032.py": {
+      "verified_source_sha256": "3529a06258cd80ac1b67aebda534762e3c36881a71b875656650c33fc4549100",
+      "published_sha256": "3529a06258cd80ac1b67aebda534762e3c36881a71b875656650c33fc4549100"
+    },
+    "runtime/vllm_ascend/ops/fused_moe/routed_experts.py": {
+      "verified_source_sha256": "f693a1b8059f62c113a7a6a339eb3ceafc0fd41f44e7fc4d00b5dae26a310305",
+      "published_sha256": "f693a1b8059f62c113a7a6a339eb3ceafc0fd41f44e7fc4d00b5dae26a310305"
+    },
+    "runtime/vllm_ascend/ttr_candidate_planes.py": {
+      "verified_source_sha256": "4ffe5a94b9827397bd7d3ea33f0dc53a5629ff6f6d5077fcbd4b5b3870d88522",
+      "published_sha256": "e300ae48ad6891eef7a98d3c6e1adfa559c660e6a4b2c851f5844b56b58b14b3"
+    },
+    "runtime/vllm_ascend/ttr_layer_time.py": {
+      "verified_source_sha256": "2f106f3b64f2af526a2d2ae4938eb4f2bb70ae8f6a427bd03865f4f4b1b75b14",
+      "published_sha256": "36a7f6066293a564afb1bef4c2a58eb1d2e46330722621dd31b5c312b4f2727c"
+    },
+    "runtime/vllm_ascend/ttr_mega_topology_032.py": {
+      "verified_source_sha256": "da0ef174fc902bd83e96b4785d7642f191dbad3d9214e6089509369b149cac19",
+      "published_sha256": "da0ef174fc902bd83e96b4785d7642f191dbad3d9214e6089509369b149cac19"
+    },
+    "runtime/vllm_ascend/ttr_plane_support.py": {
+      "verified_source_sha256": "cdfdb4980742ae4b90b8a2d8e9d15ee24003ed482cdd509ea7c1abb940ae828a",
+      "published_sha256": "cdfdb4980742ae4b90b8a2d8e9d15ee24003ed482cdd509ea7c1abb940ae828a"
+    },
+    "sdk/csrc/mc2/mega_moe.cpp": {
+      "verified_source_sha256": "d47353fc3ca9d0e3a669d59491f2e41538aaed5e793956a8203250c33f3a4156",
+      "published_sha256": "d47353fc3ca9d0e3a669d59491f2e41538aaed5e793956a8203250c33f3a4156"
+    },
+    "sdk/mega_moe_gm_layout.h": {
+      "verified_source_sha256": "a76ced3136da2a8c865be08bcc2cc0ce5b7749131a1492a1650f0f5fac37fa7c",
+      "published_sha256": "a76ced3136da2a8c865be08bcc2cc0ce5b7749131a1492a1650f0f5fac37fa7c"
+    },
+    "sdk/ops/mc2/mega_moe/mega_moe.py": {
+      "verified_source_sha256": "a273a05f54da16dc657a507d1cc8022cc7b2b99cbbfbca235a7f3ca916bee34d",
+      "published_sha256": "a273a05f54da16dc657a507d1cc8022cc7b2b99cbbfbca235a7f3ca916bee34d"
+    }
+  }
+}
